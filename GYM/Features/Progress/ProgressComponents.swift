@@ -176,7 +176,7 @@ struct ProgressExerciseCard: View {
     var body: some View {
         let exercise = store.exercise(exerciseID)
         let stats = store.stats(for: exerciseID)
-        let record = Self.recordText(stats, bodyweight: exercise.isBodyweight)
+        let record = Self.recordText(stats, exercise: exercise)
 
         VStack(alignment: .leading, spacing: 8) {
             ProgressCardTitle(text: exercise.name, lineLimit: 3)
@@ -251,12 +251,12 @@ struct ProgressExerciseCard: View {
     }
 
     /// Heaviest weight ever, or the most reps in one set for exercises done without weight.
-    private static func recordText(_ stats: ExerciseStats, bodyweight: Bool) -> String? {
+    private static func recordText(_ stats: ExerciseStats, exercise: ExerciseDef) -> String? {
         if let weight = stats.bestWeight, weight > 0 {
-            return Fmt.weightLabel(weight, bodyweight: bodyweight)
+            return Fmt.weightLabel(weight, bodyweight: exercise.isBodyweight)
         }
         if let reps = stats.bestReps, reps > 0 {
-            return "\(reps) повт."
+            return exercise.isTimed ? exercise.countLabel(reps) : "\(reps) повт."
         }
         return nil
     }

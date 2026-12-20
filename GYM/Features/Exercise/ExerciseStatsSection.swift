@@ -5,6 +5,7 @@ import SwiftUI
 struct ExerciseStatsSection: View {
     let stats: ExerciseStats
     let isBodyweight: Bool
+    let isTimed: Bool
 
     @Environment(\.theme) private var theme
 
@@ -99,7 +100,7 @@ struct ExerciseStatsSection: View {
     private var tiles: some View {
         HStack(alignment: .top, spacing: 10) {
             if usesReps {
-                tile(value: "\(stats.bestReps ?? 0)", label: "Макс. повторений")
+                tile(value: "\(stats.bestReps ?? 0)", label: isTimed ? "Макс. секунд" : "Макс. повторений")
             } else {
                 tile(value: Fmt.weightLabel(stats.bestWeight ?? 0, bodyweight: isBodyweight), label: "Лучший вес")
             }

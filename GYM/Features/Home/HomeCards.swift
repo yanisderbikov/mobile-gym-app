@@ -9,6 +9,8 @@ struct HomeWorkoutCard: View {
     let workout: Workout
     /// `true` while this workout is the one being performed right now.
     let isRunning: Bool
+    /// "Сегодня / Вчера" is relative to this day.
+    let today: Date
 
     private var subtitle: String {
         let count = workout.entries.isEmpty ? "Нет упражнений" : Fmt.exercises(workout.entries.count)
@@ -16,7 +18,7 @@ struct HomeWorkoutCard: View {
         if isRunning {
             status = "идёт сейчас"
         } else if let date = workout.lastPerformedAt {
-            status = Fmt.relativeDay(date)
+            status = Fmt.relativeDay(date, now: today)
         } else {
             status = "ещё не выполнялась"
         }

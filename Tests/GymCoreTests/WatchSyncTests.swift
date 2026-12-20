@@ -96,4 +96,69 @@ final class WatchSyncTests: XCTestCase {
         env.store.completeCurrentSet()
         XCTAssertNil(env.store.activeSession?.restEnd(seconds: 90))
     }
+
+    private func startedOnWatch(_ env: TestEnv, sets: [SetSpec], rest: Int = 120) -> (WatchQueue, WorkoutSession) {
+        let workout = env.store.createWorkout(name: "Ноги", exerciseIDs: [Ex.squat])
+        let session = WatchSnapshot(targets: [Ex.squat: sets])
+            .start(WatchPlan(id: workout.id, name: workout.name, exercises: workout.exerciseIDs, restSeconds: rest))
+        var queue = WatchQueue()
+        queue.append(.start(session), sessionID: session.id)
+        return (queue, session)
+    }
+
+    func testAWeightDialledOnTheWatchFollowsToTheNextSets() throws {
+        let env = makeEnv()
+        let (started, session) = startedOnWatch(env, sets: specs(3, 60, 10))
+        var queue = started
+        queue.append(.edit(session.exercises[0].sets[0].id, weight: 70, reps: nil), sessionID: session.id)
+        env.store.receive(queue)
+        XCTAssertEqual(env.store.activeSession?.specs(at: 0), specs(3, 70, 10))
+    }
+
+    func testAPhoneThatLostItsDataStillAcceptsTheWatch() throws {
+        let env = makeEnv()
+        let (started, session) = startedOnWatch(env, sets: specs(1, 60, 10))
+        var queue = started
+        queue.append(.mark(session.exercises[0].sets[0].id, done: true, date: Date()), sessionID: session.id)
+        queue.append(.finish(Date()), sessionID: session.id)
+        // Numbers 1...5 were confirmed by the data that is gone.
+        queue.pending = queue.pending.map { WatchCommand(sequence: $0.sequence + 5, sessionID: $0.sessionID, action: $0.action) }
+        env.store.receive(queue)
+        XCTAssertEqual(env.store.history.map(\.id), [session.id])
+        env.store.receive(queue)
+        XCTAssertEqual(env.store.history.count, 1, "The same delivery again changes nothing")
+    }
+
+    func testALateSkipDoesNotBringBackARestSkippedOnThePhone() throws {
+        let env = makeEnv()
+        let (queue, _) = startedOnWatch(env, sets: specs(3, 60, 10))
+        env.store.receive(queue)
+        env.store.completeCurrentSet()
+        let early = env.clock.now
+        env.clock.advance(60)
+        env.store.completeCurrentSet()
+        env.store.skipRest()
+        var session = try XCTUnwrap(env.store.activeSession)
+        WatchAction.skipRest(early).apply(to: &session)
+        XCTAssertNil(session.restEnd(seconds: 120))
+    }
+
+    func testTheRestLengthSurvivesDeletingTheWorkout() throws {
+        let env = makeEnv()
+        let workout = env.store.createWorkout(name: "Ноги", exerciseIDs: [Ex.squat])
+        env.store.setRest(45, for: workout.id)
+        env.store.startSession(workoutID: workout.id)
+        env.store.setRest(30, for: workout.id)
+        env.store.deleteWorkout(workout.id)
+        env.store.completeCurrentSet()
+        let session = try XCTUnwrap(env.reloaded().activeSession)
+        XCTAssertEqual(env.store.restEnd(of: session), env.clock.now.addingTimeInterval(30))
+    }
+
+    func testBodyweightSetsAreNotShownAsZeroKilograms() {
+        let snapshot = WatchSnapshot(bodyweight: [Ex.pullUp])
+        XCTAssertEqual(snapshot.text(spec(0, 12), Ex.pullUp), "Свой вес × 12")
+        XCTAssertEqual(snapshot.text(spec(10, 8), Ex.pullUp), "+10 кг × 8")
+        XCTAssertEqual(snapshot.text(spec(60, 8), Ex.squat), "60 кг × 8")
+    }
 }

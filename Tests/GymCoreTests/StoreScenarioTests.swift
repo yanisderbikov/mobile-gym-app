@@ -58,7 +58,7 @@ final class StoreScenarioTests: XCTestCase {
         // "One more round of squats"… and then no time left for it.
         env.store.addSessionExercises([Ex.squat])
         XCTAssertEqual(env.store.activeSession?.exerciseIDs, [Ex.squat, Ex.squat], "A finished exercise can be added again")
-        XCTAssertEqual(env.store.activeSession?.specs(at: 1), specs(3, 100, 5), "It comes with the plan remembered before this workout")
+        XCTAssertEqual(env.store.activeSession?.specs(at: 1), specs(3, 110, 5), "It continues with today's weight")
         env.store.finishSession()
 
         XCTAssertEqual(env.store.planSpecs(for: Ex.squat), specs(3, 110, 5))

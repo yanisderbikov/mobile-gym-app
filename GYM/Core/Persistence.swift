@@ -44,8 +44,9 @@ struct PersistedState: Codable, Equatable {
 protocol Persistence: AnyObject {
     func loadState() -> PersistedState?
     func loadHistory() -> [WorkoutSession]
-    func saveState(_ state: PersistedState)
-    func saveHistory(_ history: [WorkoutSession])
+    /// `false` when the data did not reach the disk.
+    func saveState(_ state: PersistedState) -> Bool
+    func saveHistory(_ history: [WorkoutSession]) -> Bool
 }
 
 /// JSON files in Application Support. Writes are atomic; an unreadable file is moved aside, never overwritten.
@@ -88,11 +89,13 @@ final class FilePersistence: Persistence {
         load([WorkoutSession].self, from: historyURL) ?? []
     }
 
-    func saveState(_ state: PersistedState) {
+    @discardableResult
+    func saveState(_ state: PersistedState) -> Bool {
         save(state, to: stateURL)
     }
 
-    func saveHistory(_ history: [WorkoutSession]) {
+    @discardableResult
+    func saveHistory(_ history: [WorkoutSession]) -> Bool {
         save(history, to: historyURL)
     }
 
@@ -110,15 +113,17 @@ final class FilePersistence: Persistence {
         }
     }
 
-    private func save<T: Encodable>(_ value: T, to url: URL) {
+    private func save<T: Encodable>(_ value: T, to url: URL) -> Bool {
         do {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             let data = try Self.makeEncoder().encode(value)
             try data.write(to: url, options: [.atomic])
+            return true
         } catch {
             #if DEBUG
             print("GYM: failed to save \(url.lastPathComponent): \(error)")
             #endif
+            return false
         }
     }
 }
@@ -129,6 +134,8 @@ final class MemoryPersistence: Persistence {
     var history: [WorkoutSession]
     private(set) var stateSaveCount = 0
     private(set) var historySaveCount = 0
+    /// Simulates a full disk.
+    var failsToSave = false
 
     init(state: PersistedState? = nil, history: [WorkoutSession] = []) {
         self.state = state
@@ -138,13 +145,19 @@ final class MemoryPersistence: Persistence {
     func loadState() -> PersistedState? { state }
     func loadHistory() -> [WorkoutSession] { history }
 
-    func saveState(_ state: PersistedState) {
+    @discardableResult
+    func saveState(_ state: PersistedState) -> Bool {
+        guard !failsToSave else { return false }
         self.state = state
         stateSaveCount += 1
+        return true
     }
 
-    func saveHistory(_ history: [WorkoutSession]) {
+    @discardableResult
+    func saveHistory(_ history: [WorkoutSession]) -> Bool {
+        guard !failsToSave else { return false }
         self.history = history
         historySaveCount += 1
+        return true
     }
 }

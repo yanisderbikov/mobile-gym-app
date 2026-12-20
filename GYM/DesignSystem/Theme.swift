@@ -59,7 +59,8 @@ struct Theme: Equatable {
         accentSoft: Color.white.opacity(0.10),
         tint: Color.white,
         positive: Color.white,
-        destructive: Color(hex: 0xFF5A52),
+        // The icon and the confirmation dialog carry the meaning, not a colour.
+        destructive: Color(hex: 0x8E8E8E),
         fontDesign: .default,
         uppercaseHeadings: true
     )
@@ -75,7 +76,7 @@ struct Theme: Equatable {
         strokeStrong: Color(hex: 0xE58AA8),
         textPrimary: Color(hex: 0x4A2437),
         textSecondary: Color(hex: 0x7D5868),
-        textTertiary: Color(hex: 0xB495A2),
+        textTertiary: Color(hex: 0x8C6677),
         accent: Color(hex: 0xF7A9C1),
         onAccent: Color(hex: 0x4A1F33),
         accentSoft: Color(hex: 0xFFE0EA),

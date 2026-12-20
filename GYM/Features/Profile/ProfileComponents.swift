@@ -300,7 +300,7 @@ enum ProfileHealthResult: Equatable {
     case denied
 
     init(snapshot: HealthService.BodySnapshot) {
-        self = .received(weight: snapshot.weightKg != nil, height: snapshot.heightCm != nil)
+        self = .received(weight: snapshot.weight != nil, height: snapshot.height != nil)
     }
 
     var kind: ProfileStatusLine.Kind {

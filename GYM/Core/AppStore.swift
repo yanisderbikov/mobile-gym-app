@@ -53,7 +53,21 @@ final class AppStore {
 
     // MARK: - Persistence
 
+    /// The last write did not reach the disk (most likely the iPhone is full). Everything is still in memory.
+    private(set) var saveFailed = false
+    @ObservationIgnored private var isHistoryUnsaved = false
+
+    /// Writes everything again after a failed save.
+    func retrySaving() {
+        guard saveFailed else { return }
+        saveState()
+    }
+
     private func saveState() {
+        defer { onChange?() }
+        // A finished workout leaves the saved state only when the saved history has it. Until then the disk keeps
+        // it as running, so it cannot get lost even if the app is closed.
+        if isHistoryUnsaved, !saveHistory() { return }
         var state = PersistedState(
             profile: profile,
             customExercises: customExercises,
@@ -62,13 +76,19 @@ final class AppStore {
             activeSession: activeSession
         )
         state.watchReceipts = watchReceipts
-        persistence.saveState(state)
-        onChange?()
+        reportSave(persistence.saveState(state))
+    }
+
+    private func reportSave(_ success: Bool) {
+        if saveFailed == success { saveFailed = !success }
     }
 
     func receive(_ queue: WatchQueue) {
+        guard let first = queue.pending.first else { return }
         for command in queue.pending {
-            guard command.sequence == (watchReceipts[queue.source] ?? 0) + 1 else { continue }
+            // The watch sends everything that was not confirmed. Without a receipt (the phone lost its data)
+            // its first command is the starting point, otherwise nothing from this watch would ever be accepted.
+            guard command.sequence == (watchReceipts[queue.source] ?? first.sequence - 1) + 1 else { continue }
             // Two independent offline starts must not overwrite each other.
             // The watch retries its queued session once the phone workout ends.
             if case .start = command.action, let current = activeSession, current.id != command.sessionID { return }
@@ -94,8 +114,11 @@ final class AppStore {
         }
     }
 
-    private func saveHistory() {
-        persistence.saveHistory(history)
+    @discardableResult
+    private func saveHistory() -> Bool {
+        isHistoryUnsaved = !persistence.saveHistory(history)
+        if isHistoryUnsaved { reportSave(false) }
+        return !isHistoryUnsaved
     }
 
     private func repairAfterLoad() {
@@ -345,6 +368,7 @@ final class AppStore {
     func setRest(_ seconds: Int, for id: UUID) {
         guard let index = workouts.firstIndex(where: { $0.id == id }) else { return }
         workouts[index].restSeconds = min(600, max(0, seconds))
+        if activeSession?.workoutID == id { activeSession?.restSeconds = workouts[index].restSeconds }
         saveState()
     }
 
@@ -439,6 +463,7 @@ final class AppStore {
             SessionExercise(exerciseID: entry.exerciseID, sets: planSpecs(for: entry.exerciseID).map(SessionSet.init))
         }
         activeSession = WorkoutSession(workoutID: workout.id, title: workout.name, startedAt: now(), exercises: exercises)
+        activeSession?.restSeconds = workout.restDuration
         saveState()
         return true
     }
@@ -455,6 +480,11 @@ final class AppStore {
     func completeCurrentSet() {
         let date = now()
         mutateSession { $0.completeCurrentSet(at: date) }
+    }
+
+    /// When the current rest of `session` ends.
+    func restEnd(of session: WorkoutSession) -> Date? {
+        session.restEnd(seconds: session.restSeconds ?? session.workoutID.flatMap(workout)?.restDuration ?? 120)
     }
 
     func skipRest() {
@@ -495,7 +525,9 @@ final class AppStore {
         mutateSession { session in
             var present = Set(session.exercises.filter(\.hasUndoneSets).map(\.exerciseID))
             for exerciseID in exerciseIDs where present.insert(exerciseID).inserted {
-                session.appendExercise(exerciseID: exerciseID, sets: planSpecs(for: exerciseID))
+                // One more round of a finished exercise continues with today's weights, not with last week's.
+                let today = session.rememberedSets(plan: planSpecs)[exerciseID]
+                session.appendExercise(exerciseID: exerciseID, sets: today ?? planSpecs(for: exerciseID))
             }
         }
     }
@@ -515,11 +547,13 @@ final class AppStore {
             discardSession()
             return nil
         }
-        session.finishedAt = max(session.startedAt, date)
+        session.finishedAt = session.endDate(finishingAt: date)
         session.cursorExerciseID = nil
 
         rememberProgress(of: session)
-        history.insert(session, at: 0)
+        // Newest first. A workout done on the watch may arrive after a later one from the phone.
+        let index = history.firstIndex { $0.startedAt <= session.startedAt } ?? history.endIndex
+        history.insert(session, at: index)
         activeSession = nil
         saveHistory()
         saveState()
@@ -530,14 +564,12 @@ final class AppStore {
     /// Remembers weight, reps and number of sets of every performed exercise of a finished session for next
     /// time, and when its workout was last performed.
     private func rememberProgress(of session: WorkoutSession) {
-        for exercise in session.exercises where exercise.isStarted {
-            if exercise.updatesPlan || !hasPlan(for: exercise.exerciseID) {
-                plans[exercise.exerciseID] = exercise.sets.map { PlanSet($0.spec) }
-            }
+        for (exerciseID, sets) in session.rememberedSets(plan: planSpecs) {
+            plans[exerciseID] = sets.map(PlanSet.init)
         }
         if let workoutID = session.workoutID, let finishedAt = session.finishedAt,
            let index = workouts.firstIndex(where: { $0.id == workoutID }) {
-            workouts[index].lastPerformedAt = finishedAt
+            workouts[index].lastPerformedAt = max(workouts[index].lastPerformedAt ?? .distantPast, finishedAt)
         }
     }
 

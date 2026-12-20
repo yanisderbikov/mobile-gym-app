@@ -30,28 +30,23 @@ struct RootView: View {
         .fontDesign(theme.fontDesign)
         .preferredColorScheme(theme.colorScheme)
         .onAppear {
-            store.onSessionFinished = { [health, store] session in
-                guard store.profile?.healthSyncEnabled == true else { return }
-                Task { await health.saveWorkout(session) }
-            }
             // A workout that was running when the app was closed opens right away.
             if store.isOnboarded, store.activeSession != nil {
                 router.openSession()
             }
         }
+        .saveFailureAlert(isOnTop: !router.isSessionPresented)
+        .onChange(of: scenePhase) { store.retrySaving() }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await refreshBodyMetricsFromHealth()
         }
     }
 
-    /// With Health sync on, weight and height follow Apple Health.
+    /// With Health sync on, weight and height follow new measurements in Apple Health.
     private func refreshBodyMetricsFromHealth() async {
         guard store.profile?.healthSyncEnabled == true else { return }
         let body = await health.readBody()
-        store.updateProfile { profile in
-            if let weight = body.weightKg { profile.weightKg = weight }
-            if let height = body.heightCm { profile.heightCm = height }
-        }
+        store.updateProfile { $0.takeMeasured(weight: body.weight, height: body.height) }
     }
 }

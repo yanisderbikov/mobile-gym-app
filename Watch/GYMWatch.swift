@@ -8,7 +8,7 @@ struct GYMWatch: App {
     @Environment(\.scenePhase) private var phase
 
     private var rest: Int {
-        store.state.plans.first { $0.id == store.state.active?.workoutID }?.restSeconds ?? 120
+        store.state.active?.restSeconds ?? store.state.plans.first { $0.id == store.state.active?.workoutID }?.restSeconds ?? 120
     }
 
     var body: some Scene {
@@ -24,10 +24,12 @@ struct GYMWatch: App {
                             ForEach(store.state.plans) { plan in
                                 NavigationLink {
                                     List {
+                                        // In the list, not in the bar: there the back button covers a long name.
+                                        Text(plan.name).font(.headline).listRowBackground(Color.clear)
                                         ForEach(Array(plan.exercises.enumerated()), id: \.offset) { _, id in
                                             VStack(alignment: .leading) {
                                                 Text(store.state.names[id] ?? id).font(.headline)
-                                                Text((store.state.targets[id] ?? []).map { "\($0.weight.formatted()) × \($0.reps)" }.joined(separator: " · "))
+                                                Text((store.state.targets[id] ?? []).map { store.state.text($0, id) }.joined(separator: " · "))
                                                     .font(.caption2).foregroundStyle(.secondary)
                                             }
                                         }
@@ -41,11 +43,11 @@ struct GYMWatch: App {
                                             }
                                         }.pickerStyle(.navigationLink)
                                     }
-                                    .navigationTitle(plan.name)
                                     .safeAreaInset(edge: .bottom) {
                                         Button("Старт") { store.perform(.start(store.state.start(plan))) }
                                             .buttonStyle(.borderedProminent).tint(.green).foregroundStyle(.black)
-                                            .background(.black)
+                                            .frame(maxWidth: .infinity).padding(.top, 4)
+                                            .background(Color.black.ignoresSafeArea())
                                     }
                                 } label: {
                                     VStack(alignment: .leading) {
@@ -69,7 +71,12 @@ struct GYMWatch: App {
             .task(id: store.state.active?.restEnd(seconds: rest)) {
                 await pulse.schedule(store.state.active?.restEnd(seconds: rest))
             }
-            .onChange(of: phase) { _, phase in if phase == .active { store.refresh() } }
+            .onChange(of: phase) { _, phase in
+                guard phase == .active else { return store.commitDraft() }
+                store.refresh()
+                // Another workout app may have ended our measurement.
+                if store.state.active != nil { Task { await pulse.start() } }
+            }
         }
     }
 }
@@ -89,8 +96,9 @@ private struct WorkoutScreen: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let pulseText = pulse.reading(at: context.date)
-            if let end = session.restEnd(seconds: rest), end > context.date, let next = session.currentSet {
-                RestView(end: end, now: context.date, duration: rest, pulse: pulseText, next: next) {
+            if let end = session.restEnd(seconds: rest), end > context.date,
+               let next = session.currentSet, let exercise = session.currentExercise {
+                RestView(end: end, now: context.date, duration: rest, pulse: pulseText, next: store.state.text(next.spec, exercise.exerciseID)) {
                     store.perform(.skipRest(session.lastCompletionDate ?? context.date))
                 }
             } else if let set = sets.first(where: { $0.id == reviewing }) ?? session.currentSet ?? sets.last,
@@ -104,6 +112,11 @@ private struct WorkoutScreen: View {
         .onChange(of: session.currentSet?.id) { _, _ in reviewing = nil }
         .confirmationDialog("Закончить тренировку?", isPresented: $showFinish, titleVisibility: .visible) {
             Button(session.doneSets == 0 ? "Завершить без сохранения" : "Сохранить") { store.perform(.finish(Date())) }
+            if session.isAllDone, let last = session.lastCompletedPosition {
+                Button("Вернуть последний подход") {
+                    store.perform(.mark(session.exercises[last.exerciseIndex].sets[last.setIndex].id, done: false, date: Date()))
+                }
+            }
             Button("Продолжить", role: .cancel) {}
         }
     }
@@ -115,7 +128,7 @@ private struct WorkoutScreen: View {
         let value = Binding<Double>(
             get: { weight ? set.weight : Double(set.reps) },
             set: { number in
-                store.perform(.edit(set.id, weight: weight ? number : nil, reps: weight ? nil : Int(number.rounded())))
+                store.dial(set.id, weight: weight ? number : nil, reps: weight ? nil : Int(number.rounded()))
             })
         return GeometryReader { box in
             let height = box.size.height
@@ -132,16 +145,16 @@ private struct WorkoutScreen: View {
                     .font(.system(size: 16, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.65)
                     .multilineTextAlignment(.center).frame(height: height * 0.19)
                 HStack(spacing: 4) {
-                    metric(set.weight.formatted(), "кг", true)
+                    metric(set.weight.formatted(), store.state.isBodyweight(exercise.exerciseID) ? "доп. кг" : "кг", true)
                     metric(String(set.reps), "повт.", false)
                 }.frame(height: height * 0.31)
-                Text(previous.map { "Было: \($0.weight.formatted()) кг × \($0.reps)" } ?? "Нет прошлого результата")
+                Text(previous.map { "Было: " + store.state.text($0, exercise.exerciseID) } ?? "Нет прошлого результата")
                     .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
                     arrow(index - 1, "chevron.left")
                     Button {
-                        if session.isAllDone { showFinish = true; return }
+                        if session.isAllDone, reviewing == nil { showFinish = true; return }
                         reviewing = nil
                         store.perform(.mark(set.id, done: !set.isDone, date: Date()))
                         WKInterfaceDevice.current().play(.click)
@@ -150,13 +163,13 @@ private struct WorkoutScreen: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(set.isDone ? Color.green : Color.cyan, in: Capsule())
                     }.buttonStyle(.plain)
-                    .accessibilityLabel(session.isAllDone ? "Сохранить тренировку" : set.isDone ? "Отменить отметку" : "Отметить подход")
+                    .accessibilityLabel(session.isAllDone && reviewing == nil ? "Сохранить тренировку" : set.isDone ? "Отменить отметку" : "Отметить подход")
                     arrow(index + 1, "chevron.right")
                 }.frame(height: height * 0.26)
             }
             .frame(width: box.size.width, height: height)
             .focusable().focused($focused)
-            .digitalCrownRotation(value, from: weight ? 0 : 1, through: weight ? Limits.maxWeight : Double(Limits.maxReps), by: weight ? 0.25 : 1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
+            .digitalCrownRotation(value, from: weight ? 0 : 1, through: weight ? Limits.maxWeight : Double(Limits.maxReps), by: weight ? 0.5 : 1, sensitivity: .medium, isContinuous: false, isHapticFeedbackEnabled: true)
             .onAppear { focused = true }
         }
     }
@@ -193,7 +206,7 @@ private struct RestView: View {
     let now: Date
     let duration: Int
     let pulse: String
-    let next: SessionSet
+    let next: String
     let skip: () -> Void
 
     var body: some View {
@@ -213,7 +226,7 @@ private struct RestView: View {
                         Text("уд/мин").font(.caption2).foregroundStyle(.secondary)
                     }.frame(width: box.size.width * 0.41)
                 }.frame(height: box.size.height * 0.55)
-                Text("Далее: \(next.weight.formatted()) кг × \(next.reps)").font(.footnote).foregroundStyle(.secondary)
+                Text("Далее: \(next)").font(.footnote).foregroundStyle(.secondary)
                 Button("Пропустить", action: skip).controlSize(.small)
             }.lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth: .infinity, maxHeight: .infinity)
         }

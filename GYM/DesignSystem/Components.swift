@@ -265,6 +265,7 @@ private struct GymInlineTitleModifier: ViewModifier {
         content
             .navigationTitle(theme.heading(title))
             .navigationBarTitleDisplayMode(.inline)
+            .solidNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text(theme.heading(title))
@@ -283,5 +284,32 @@ extension View {
     /// (the system inline title ignores the theme and stays black in the pink theme).
     func gymInlineTitle(_ title: String) -> some View {
         modifier(GymInlineTitleModifier(title: title))
+    }
+}
+
+private struct SolidNavigationBarModifier: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .toolbarBackground(theme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+    }
+}
+
+extension View {
+    /// For inline titles. The iOS 26 bar is transparent: without this the cards scroll right behind the title.
+    func solidNavigationBar() -> some View {
+        modifier(SolidNavigationBarModifier())
+    }
+
+    /// The same for large titles, where a solid bar would hide the title itself.
+    @ViewBuilder
+    func hardTopScrollEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            self
+        }
     }
 }

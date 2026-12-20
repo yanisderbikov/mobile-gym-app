@@ -37,6 +37,7 @@ struct ExerciseSetRowModel: Identifiable, Hashable {
 struct ExerciseSetsEditor: View {
     let rows: [ExerciseSetRowModel]
     let isBodyweight: Bool
+    let isTimed: Bool
     var focus: FocusState<ExerciseSetField?>.Binding
     let onWeight: (UUID, Double) -> Void
     let onReps: (UUID, Int) -> Void
@@ -91,7 +92,7 @@ struct ExerciseSetsEditor: View {
                 .frame(maxWidth: .infinity)
             timesSign
                 .hidden()
-            Text("Повторы")
+            Text(isTimed ? "Секунды" : "Повторы")
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(width: repsWidth)
@@ -154,7 +155,7 @@ struct ExerciseSetsEditor: View {
                 ) { newValue in
                     onReps(row.id, Int(newValue.rounded()))
                 }
-                .accessibilityLabel("Повторы, подход \(number)")
+                .accessibilityLabel("\(isTimed ? "Секунды" : "Повторы"), подход \(number)")
             }
             .frame(width: repsWidth)
             .opacity(boxOpacity)
@@ -209,7 +210,6 @@ struct ExerciseSetsEditor: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         let isFocused = focus.wrappedValue == field
-        let strong = isFocused || highlighted
         return content()
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: boxHeight)
@@ -218,7 +218,8 @@ struct ExerciseSetsEditor: View {
                 RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
                     .strokeBorder(
                         isFocused ? theme.tint : (highlighted ? theme.strokeStrong : theme.stroke),
-                        lineWidth: strong ? 2 : 1
+                        // Only the focused box is bold, so it is clear where the digits go.
+                        lineWidth: isFocused ? 2 : 1
                     )
             )
             .contentShape(Rectangle())

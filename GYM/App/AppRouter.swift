@@ -7,6 +7,8 @@ enum Route: Hashable {
     case workout(UUID)
     /// Exercise screen outside of a running workout: technique hint, remembered sets, history.
     case exercise(String)
+    /// The same screen opened from the progress tab: the statistics come first.
+    case exerciseStats(String)
     /// A finished workout from the history.
     case historySession(UUID)
     case profile

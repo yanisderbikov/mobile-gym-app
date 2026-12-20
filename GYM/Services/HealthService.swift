@@ -2,7 +2,7 @@ import Foundation
 import HealthKit
 import Observation
 
-/// Apple Health bridge: reads sex, weight and height for the profile and saves finished workouts.
+/// Apple Health bridge: reads weight and height for the profile and saves finished workouts.
 ///
 /// The service never throws and never blocks the caller for long: every failure (Health unavailable,
 /// no permission, locked device, slow database) simply yields "nothing". It contains no UI code.
@@ -10,11 +10,10 @@ import Observation
 final class HealthService {
     /// Body data read from Apple Health. Any field may be missing.
     struct BodySnapshot: Equatable {
-        var gender: Gender?
-        var weightKg: Double?
-        var heightCm: Double?
+        var weight: UserProfile.Measured?
+        var height: UserProfile.Measured?
 
-        var isEmpty: Bool { gender == nil && weightKg == nil && heightCm == nil }
+        var isEmpty: Bool { weight == nil && height == nil }
     }
 
     /// The one store of the app. Creating it is cheap and allowed even when Health is unavailable;
@@ -31,7 +30,6 @@ final class HealthService {
         [
             HKQuantityType(.bodyMass),
             HKQuantityType(.height),
-            HKCharacteristicType(.biologicalSex),
         ]
     }
 
@@ -42,7 +40,12 @@ final class HealthService {
     /// `false` on devices without Health (e.g. iPad without the Health app).
     var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
 
-    /// Asks for permission to read sex, weight and height and to save workouts.
+    /// `true` when the user allowed saving workouts. (Reading permission is never revealed by iOS.)
+    var canSaveWorkouts: Bool {
+        isAvailable && healthStore.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized
+    }
+
+    /// Asks for permission to read weight and height and to save workouts.
     /// Returns `false` when Health is unavailable or the request failed. (iOS never reveals whether
     /// *read* access was granted, so `true` only means the sheet was handled.)
     func requestAccess() async -> Bool {
@@ -55,7 +58,7 @@ final class HealthService {
         }
     }
 
-    /// Latest sex, weight and height. Returns an empty snapshot when nothing is readable.
+    /// Latest weight and height. Returns an empty snapshot when nothing is readable.
     func readBody() async -> BodySnapshot {
         guard isAvailable else { return BodySnapshot() }
 
@@ -63,21 +66,21 @@ final class HealthService {
         async let latestHeight = latestQuantity(.height, unit: .meterUnit(with: .centi))
 
         var snapshot = BodySnapshot()
-        snapshot.gender = biologicalGender()
-        if let kilograms = await latestWeight {
+        if var weight = await latestWeight {
             // 0.1 kg precision, like bathroom scales.
-            snapshot.weightKg = min((kilograms * 10).rounded() / 10, Self.maxWeightKg)
+            weight.value = min((weight.value * 10).rounded() / 10, Self.maxWeightKg)
+            snapshot.weight = weight
         }
-        if let centimetres = await latestHeight {
-            snapshot.heightCm = min(centimetres.rounded(), Self.maxHeightCm)
+        if var height = await latestHeight {
+            height.value = min(height.value.rounded(), Self.maxHeightCm)
+            snapshot.height = height
         }
         return snapshot
     }
 
     /// Saves a finished session as a strength-training workout. Never throws; failures are ignored.
     func saveWorkout(_ session: WorkoutSession) async {
-        guard isAvailable, let finishedAt = session.finishedAt, finishedAt > session.startedAt else { return }
-        guard healthStore.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else { return }
+        guard canSaveWorkouts, let finishedAt = session.finishedAt, finishedAt > session.startedAt else { return }
 
         let configuration = HKWorkoutConfiguration()
         configuration.activityType = .traditionalStrengthTraining
@@ -100,22 +103,12 @@ final class HealthService {
 
     // MARK: - Reading
 
-    /// Sex from the Health profile; `nil` when it is not set, is "other", or access was not granted.
-    private func biologicalGender() -> Gender? {
-        guard let sex = try? healthStore.biologicalSex().biologicalSex else { return nil }
-        switch sex {
-        case .male: return .male
-        case .female: return .female
-        default: return nil
-        }
-    }
-
     /// Most recent sample of a quantity type, or `nil` when there is none, access is denied,
     /// the query failed, or it timed out.
-    private func latestQuantity(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit) async -> Double? {
+    private func latestQuantity(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit) async -> UserProfile.Measured? {
         let store = healthStore
         let timeout = Self.queryTimeout
-        let value: Double? = await withCheckedContinuation { (continuation: CheckedContinuation<Double?, Never>) in
+        let measured: UserProfile.Measured? = await withCheckedContinuation { continuation in
             let gate = HealthOneShot(continuation)
             let newestFirst = NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)
             let query = HKSampleQuery(
@@ -125,7 +118,7 @@ final class HealthService {
                 sortDescriptors: [newestFirst]
             ) { _, samples, _ in
                 let sample = samples?.first as? HKQuantitySample
-                gate.resume(sample?.quantity.doubleValue(for: unit))
+                gate.resume(sample.map { UserProfile.Measured(value: $0.quantity.doubleValue(for: unit), date: $0.endDate) })
             }
             store.execute(query)
             // HealthKit normally answers within milliseconds; the timeout only guarantees we never hang.
@@ -135,8 +128,8 @@ final class HealthService {
                 }
             }
         }
-        guard let value, value.isFinite, value > 0 else { return nil }
-        return value
+        guard let measured, measured.value.isFinite, measured.value > 0 else { return nil }
+        return measured
     }
 }
 

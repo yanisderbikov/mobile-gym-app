@@ -7,6 +7,8 @@ struct ProfileView: View {
     @Environment(AppRouter.self) private var router
     @Environment(HealthService.self) private var health
     @Environment(\.theme) private var theme
+    /// Read below so that a permission changed in the Health app shows up after coming back.
+    @Environment(\.scenePhase) private var scenePhase
 
     @FocusState private var focus: ProfileBodyField?
     /// Optimistic state of the Health switch while the permission request is running.
@@ -90,15 +92,15 @@ struct ProfileView: View {
                 heightCm: profile.heightCm ?? 0,
                 focus: $focus,
                 onWeight: { value in
-                    store.updateProfile { $0.weightKg = value > 0 ? value : nil }
+                    store.updateProfile { $0.setWeight(value) }
                 },
                 onHeight: { value in
-                    store.updateProfile { $0.heightCm = value > 0 ? value : nil }
+                    store.updateProfile { $0.setHeight(value) }
                 }
             )
             ProfileCaption(
                 profile.healthSyncEnabled && health.isAvailable
-                    ? "Вес учитывается в упражнениях со своим весом. Значения обновляются из Apple\u{00A0}Health."
+                    ? "Вес учитывается в упражнениях со своим весом. Новые измерения приходят из Apple\u{00A0}Health."
                     : "Вес учитывается в упражнениях со своим весом. Чтобы убрать значение, введи 0."
             )
         }
@@ -110,6 +112,7 @@ struct ProfileView: View {
 
     private func healthSection(_ profile: UserProfile) -> some View {
         let isAvailable = health.isAvailable
+        _ = scenePhase
         let isOn = isAvailable && (pendingHealthSync ?? profile.healthSyncEnabled)
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -140,9 +143,11 @@ struct ProfileView: View {
             }
             .gymCard()
             ProfileCaption(
-                isAvailable
-                    ? "Вес и рост подтягиваются из Apple\u{00A0}Health, а завершённые тренировки сохраняются в него."
-                    : "Apple\u{00A0}Health недоступен на этом устройстве"
+                !isAvailable
+                    ? "Apple\u{00A0}Health недоступен на этом устройстве"
+                    : isOn && !isHealthBusy && !health.canSaveWorkouts
+                        ? "Вес и рост подтягиваются, но сохранять тренировки запрещено. Разреши в\u{00A0}приложении «Здоровье»: фото профиля → Приложения → GYM."
+                        : "Вес и рост подтягиваются из Apple\u{00A0}Health, а завершённые тренировки сохраняются в него."
             )
         }
     }
@@ -152,7 +157,7 @@ struct ProfileView: View {
         case .received:
             return result.message
         case .denied:
-            return "\(result.message). Синхронизация осталась выключенной — попробуй ещё раз."
+            return "\(result.message). Разреши его в\u{00A0}приложении «Здоровье»: фото профиля → Приложения → GYM."
         }
     }
 
@@ -169,7 +174,9 @@ struct ProfileView: View {
         withAnimation(.easeInOut(duration: 0.2)) { pendingHealthSync = true }
         Task { @MainActor in
             let granted = await health.requestAccess()
-            guard granted else {
+            let snapshot = granted ? await health.readBody() : .init()
+            // iOS says "handled" even when everything was declined: nothing to read and nothing to write is a refusal.
+            guard granted, health.canSaveWorkouts || !snapshot.isEmpty else {
                 Haptics.warning()
                 withAnimation(.easeInOut(duration: 0.2)) {
                     // Reverts the switch: the stored value was never changed.
@@ -178,11 +185,11 @@ struct ProfileView: View {
                 }
                 return
             }
-            let snapshot = await health.readBody()
             store.updateProfile { profile in
                 profile.healthSyncEnabled = true
-                if let weight = snapshot.weightKg { profile.weightKg = weight }
-                if let height = snapshot.heightCm { profile.heightCm = height }
+                // Switched on by hand: the user wants the values from Health, whatever was typed before.
+                if let weight = snapshot.weight { profile.setWeight(weight.value, at: weight.date) }
+                if let height = snapshot.height { profile.setHeight(height.value, at: height.date) }
             }
             Haptics.success()
             withAnimation(.easeInOut(duration: 0.2)) {

@@ -40,6 +40,7 @@ struct WorkoutDetailView: View {
         .screenBackground()
         .navigationTitle(theme.heading(shownWorkout?.name ?? "Тренировка"))
         .navigationBarTitleDisplayMode(.inline)
+        .solidNavigationBar()
         .toolbar {
             ToolbarItem(placement: .principal) { titleView }
             ToolbarItem(placement: .topBarTrailing) { trailingToolbarItem }
@@ -80,15 +81,14 @@ struct WorkoutDetailView: View {
 
     // MARK: - Navigation bar
 
-    /// Custom title: up to two lines, so a long workout name is not cut off after a dozen letters.
+    /// The bar only has room for one line. A longer name is repeated in full on top of the content.
     private var titleView: some View {
         Text(theme.heading(shownWorkout?.name ?? "Тренировка"))
             .font(.headline)
             .foregroundStyle(theme.textPrimary)
-            .lineLimit(2)
-            .minimumScaleFactor(0.7)
-            .multilineTextAlignment(.center)
-            // The bar does not grow with Dynamic Type (system titles do not either): two lines must fit in it.
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            // The bar does not grow with Dynamic Type (system titles do not either).
             .dynamicTypeSize(...DynamicTypeSize.large)
             .accessibilityAddTraits(.isHeader)
     }
@@ -100,7 +100,7 @@ struct WorkoutDetailView: View {
                 .fontWeight(.semibold)
         } else if let workout = liveWorkout {
             Menu {
-                Picker("Отдых · " + Fmt.duration(Double(workout.restDuration)), selection: Binding(
+                Picker(selection: Binding(
                     get: { workout.restDuration },
                     set: { store.setRest($0, for: workout.id) }
                 )) {
@@ -108,6 +108,11 @@ struct WorkoutDetailView: View {
                     ForEach(Array(stride(from: 15, through: 600, by: 15)), id: \.self) { seconds in
                         Text(Fmt.duration(Double(seconds))).tag(seconds)
                     }
+                } label: {
+                    Label(
+                        workout.restDuration == 0 ? "Без отдыха" : "Отдых · \(Fmt.duration(Double(workout.restDuration)))",
+                        systemImage: "timer"
+                    )
                 }.pickerStyle(.menu)
                 Button {
                     renameText = workout.name
@@ -118,11 +123,11 @@ struct WorkoutDetailView: View {
                 Button(action: duplicate) {
                     Label("Дублировать", systemImage: "plus.square.on.square")
                 }
-                if workout.entries.count > 1 {
+                if !workout.entries.isEmpty {
                     Button {
                         setReordering(true)
                     } label: {
-                        Label("Изменить порядок", systemImage: "arrow.up.arrow.down")
+                        Label("Изменить список", systemImage: "list.bullet")
                     }
                 }
                 Divider()
@@ -192,14 +197,29 @@ struct WorkoutDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private var fullName: some View {
+        if let name = shownWorkout?.name, name.count > 22 {
+            Text(name)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+        }
+    }
+
     private func exerciseList(_ rows: [Row]) -> some View {
         List {
+            fullName.gymListRow()
             ForEach(rows) { row in
                 exerciseRow(row, count: rows.count)
             }
             .onMove { source, destination in
                 store.moveEntries(inWorkout: workoutID, fromOffsets: source, toOffset: destination)
             }
+            // Gives the edit mode its "−" buttons; the swipe has its own action below.
+            .onDelete { store.removeEntries(atOffsets: $0, fromWorkout: workoutID) }
 
             Button {
                 isPickerPresented = true
@@ -217,8 +237,8 @@ struct WorkoutDetailView: View {
 
             if rows.count > 1 {
                 Text(isReordering
-                     ? "Перетаскивай упражнения за значок справа"
-                     : "Удерживай упражнение и перетаскивай, чтобы поменять порядок")
+                     ? "Перетаскивай за значок справа, убирай кнопкой слева"
+                     : "Удерживай, чтобы перетащить. Смахни влево, чтобы убрать")
                     .font(.footnote)
                     .foregroundStyle(theme.textTertiary)
                     .multilineTextAlignment(.center)
@@ -259,7 +279,7 @@ struct WorkoutDetailView: View {
                 Button("Переместить ниже") { move(from: row.position - 1, to: row.position + 1) }
             }
         }
-        .swipeActions(edge: .trailing) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // No confirmation: the plan of the exercise stays remembered, adding it back restores everything.
             Button(role: .destructive) {
                 remove(row.id)

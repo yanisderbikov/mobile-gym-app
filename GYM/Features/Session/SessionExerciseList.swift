@@ -180,7 +180,7 @@ private struct SessionExerciseCard: View {
                 .accessibilityHidden(true)
         }
         .gymCard(highlighted: progress == .current)
-        .opacity(progress == .done ? 0.55 : 1)
+        .opacity(progress == .done ? 0.75 : 1)
     }
 
     /// VoiceOver: "В процессе. 2 из 3 подходов, 30 кг × 10".

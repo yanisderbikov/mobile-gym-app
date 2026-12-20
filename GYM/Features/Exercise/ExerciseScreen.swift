@@ -12,6 +12,8 @@ enum ExerciseContext: Hashable {
 /// которые там же можно изменить". Pushed onto an existing NavigationStack.
 struct ExerciseScreen: View {
     let context: ExerciseContext
+    /// Opened from the progress tab: the user came for the statistics.
+    var statsFirst = false
 
     @Environment(AppStore.self) private var store
     @Environment(\.theme) private var theme
@@ -137,15 +139,13 @@ struct ExerciseScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     header(definition)
+                    if statsFirst { stats(definition) }
                     techniqueSection(definition)
                     setsSection(definition)
                     if let info = sessionInfo {
                         sessionActions(session: info.session, exercise: info.exercise)
                     }
-                    ExerciseStatsSection(
-                        stats: store.stats(for: definition.id),
-                        isBodyweight: definition.isBodyweight
-                    )
+                    if !statsFirst { stats(definition) }
                 }
                 .padding(.horizontal, Metrics.screenPadding)
                 .padding(.top, 12)
@@ -168,6 +168,14 @@ struct ExerciseScreen: View {
                 }
             }
         }
+    }
+
+    private func stats(_ definition: ExerciseDef) -> some View {
+        ExerciseStatsSection(
+            stats: store.stats(for: definition.id),
+            isBodyweight: definition.isBodyweight,
+            isTimed: definition.isTimed
+        )
     }
 
     private var keyboardActions: [KeyboardBar.Action] {
@@ -204,7 +212,9 @@ struct ExerciseScreen: View {
                     ExerciseStatusBadge(text: status.text, systemImage: status.systemImage)
                 }
                 Badge(definition.muscle.title)
-                Badge(definition.equipment.title)
+                if definition.equipment.title != definition.muscle.title {
+                    Badge(definition.equipment.title)
+                }
                 if definition.isArchived {
                     Badge("Удалено из списка")
                 }
@@ -301,6 +311,7 @@ struct ExerciseScreen: View {
             ExerciseSetsEditor(
                 rows: currentRows,
                 isBodyweight: definition.isBodyweight,
+                isTimed: definition.isTimed,
                 focus: $focus,
                 onWeight: { setID, weight in updateSet(setID, weight: weight) },
                 onReps: { setID, reps in updateSet(setID, reps: reps) },
@@ -333,11 +344,15 @@ struct ExerciseScreen: View {
 
     private var setsCaption: String? {
         switch context {
-        case .plan:
+        case .plan(let exerciseID):
+            if store.activeSession?.exercises.contains(where: { $0.exerciseID == exerciseID }) == true {
+                return "Это упражнение есть в идущей тренировке. Меняй вес и подходы там: после неё запомнятся они."
+            }
             return "Эти вес и подходы подставятся, когда будешь делать упражнение в следующий раз."
         case .session:
-            guard sessionInfo?.exercise.updatesPlan == true else { return nil }
-            return "Вес и подходы запомнятся, когда закончишь тренировку."
+            return sessionInfo?.exercise.isStarted == true
+                ? "Вес и подходы запомнятся, когда закончишь тренировку."
+                : "Вес и подходы запомнятся, если сделаешь хотя бы один подход."
         }
     }
 

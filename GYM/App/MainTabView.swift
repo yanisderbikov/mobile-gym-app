@@ -27,6 +27,7 @@ struct MainTabView: View {
         }
         .fullScreenCover(isPresented: $router.isSessionPresented) {
             ActiveSessionView()
+                .saveFailureAlert()
                 .environment(store)
                 .environment(router)
                 .environment(health)
@@ -49,6 +50,8 @@ struct RouteDestination: View {
             WorkoutDetailView(workoutID: id)
         case .exercise(let id):
             ExerciseScreen(context: .plan(exerciseID: id))
+        case .exerciseStats(let id):
+            ExerciseScreen(context: .plan(exerciseID: id), statsFirst: true)
         case .historySession(let id):
             HistorySessionView(sessionID: id)
         case .profile:

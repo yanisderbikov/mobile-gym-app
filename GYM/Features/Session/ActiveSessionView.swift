@@ -38,7 +38,6 @@ struct ActiveSessionView: View {
                 NavigationStack(path: $path) {
                     SessionWorkoutView(
                         session: session,
-                        isFrontmost: path.isEmpty,
                         onOpenExercise: openExercise,
                         onFinish: finish
                     )
@@ -65,10 +64,17 @@ struct ActiveSessionView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .screenBackground()
         .onAppear {
-            // The phone must not fall asleep between sets.
-            UIApplication.shared.isIdleTimerDisabled = true
             lastSession = store.activeSession
             closeIfNothingToShow()
+        }
+        .task(id: summary == nil ? store.activeSession : nil) {
+            // The phone must not fall asleep between sets, but a forgotten workout (or the summary)
+            // must not drain the battery either. Every change of the workout starts the countdown again.
+            let isRunning = summary == nil && store.activeSession != nil
+            UIApplication.shared.isIdleTimerDisabled = isRunning
+            guard isRunning else { return }
+            try? await Task.sleep(for: .seconds(15 * 60))
+            if !Task.isCancelled { UIApplication.shared.isIdleTimerDisabled = false }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false

@@ -160,7 +160,7 @@ final class StorePersistenceTests: XCTestCase {
     }
 
     func testRepairAfterACrashKeepsPlansOfSwappedHalves() throws {
-        // Same crash, but the session contains a mid-exercise swap: its halves must not become plans.
+        // Same crash, but the session contains a mid-exercise swap: the number of sets of its halves must not become plans.
         let env = makeEnv()
         let legs = env.store.createWorkout(name: "Ноги", exerciseIDs: [Ex.squat])
         env.store.setPlan(Ex.squat, count: 4, weight: 80, reps: 8)
@@ -178,7 +178,7 @@ final class StorePersistenceTests: XCTestCase {
         XCTAssertNil(relaunched.activeSession)
         XCTAssertEqual(relaunched.planSpecs(for: Ex.squat), specs(4, 80, 8))
         XCTAssertEqual(relaunched.planSpecs(for: Ex.legPress), specs(3, 140, 12))
-        XCTAssertEqual(relaunched.plans, env.store.plans, "Exactly what the first launch had in memory")
+        XCTAssertEqual(relaunched.plans.mapValues { $0.map(\.spec) }, env.store.plans.mapValues { $0.map(\.spec) }, "Exactly what the first launch had in memory")
     }
 
     func testRepairDropsAnActiveSessionThatIsMarkedFinished() {
@@ -530,7 +530,7 @@ final class StorePersistenceTests: XCTestCase {
                     XCTAssertEqual(summary?.doneSets, session.doneSets, context())
                     XCTAssertEqual(store.history.count, historyBefore.count + 1, context())
                     XCTAssertEqual(store.history.first?.id, session.id, context())
-                    XCTAssertEqual(store.history.first?.finishedAt, env.clock.now, context())
+                    XCTAssertEqual(store.history.first?.finishedAt, session.endDate(finishingAt: env.clock.now), context())
                     XCTAssertEqual(finishedCallbacks, callbacksBefore + 1, context())
                     assertPlansFollowTheSession(session, store: store, plansBefore: plansBefore, context: context())
                 }
@@ -579,7 +579,10 @@ final class StorePersistenceTests: XCTestCase {
             } else if blocks.count == 1, let only = started.first, only.updatesPlan {
                 XCTAssertEqual(store.planSpecs(for: exerciseID), only.sets.map(\.spec), "\(exerciseID): the plan must equal what was done. \(context)")
             } else if started.allSatisfy({ !$0.updatesPlan }), let before = plansBefore[exerciseID], !before.isEmpty {
-                XCTAssertEqual(store.plans[exerciseID], before, "\(exerciseID): halves of a swapped exercise must not overwrite the plan. \(context)")
+                let done = started.flatMap(\.doneSets).map(\.spec)
+                let plan = store.planSpecs(for: exerciseID)
+                XCTAssertEqual(plan.count, before.count, "\(exerciseID): a part of the sets must not change their number. \(context)")
+                XCTAssertEqual(Array(plan.prefix(done.count)), Array(done.prefix(plan.count)), "\(exerciseID): what was lifted must be remembered. \(context)")
             }
             XCTAssertTrue(store.hasPlan(for: exerciseID) || started.isEmpty, "\(exerciseID) was performed and must be remembered. \(context)")
         }

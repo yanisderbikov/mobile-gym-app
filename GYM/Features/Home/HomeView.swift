@@ -6,7 +6,9 @@ struct HomeView: View {
     @Environment(AppStore.self) private var store
     @Environment(AppRouter.self) private var router
     @Environment(\.theme) private var theme
+    @Environment(\.scenePhase) private var scenePhase
 
+    @State private var today = Calendar.current.startOfDay(for: Date())
     @State private var isCreating = false
     @State private var editMode: EditMode = .inactive
     @State private var renameTarget: Workout?
@@ -46,13 +48,14 @@ struct HomeView: View {
         // On the empty screen the big "Создать тренировку" button does this job, and a floating "+"
         // would only cover the preset cards.
         .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
-            if !store.workouts.isEmpty {
+            if !store.workouts.isEmpty, !isReordering {
                 addButton
             }
         }
         // The only keyboard here belongs to the rename alert: the "+" must not jump up behind it.
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .screenBackground()
+        .hardTopScrollEdge()
         .navigationTitle(theme.heading("Тренировки"))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { trailingToolbarItem }
@@ -69,6 +72,10 @@ struct HomeView: View {
             if let target = deleteTarget {
                 delete(target)
             }
+        }
+        .onAppear { today = Calendar.current.startOfDay(for: Date()) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { today = Calendar.current.startOfDay(for: Date()) }
         }
         .onChange(of: store.workouts.count) { _, count in
             if count < 2, editMode.isEditing {
@@ -108,7 +115,7 @@ struct HomeView: View {
             Button {
                 push(.workout(workout.id))
             } label: {
-                HomeWorkoutCard(workout: workout, isRunning: workout.id == runningWorkoutID)
+                HomeWorkoutCard(workout: workout, isRunning: workout.id == runningWorkoutID, today: today)
             }
             .buttonStyle(CardButtonStyle())
             .disabled(isReordering)

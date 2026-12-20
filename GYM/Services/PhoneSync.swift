@@ -39,12 +39,17 @@ final class PhoneSync {
         let defaults = UserDefaults.standard
         let revision = defaults.integer(forKey: "watchRevision") + 1
         defaults.set(revision, forKey: "watchRevision")
-        var snapshot = WatchSnapshot(revision: revision, receipts: store.watchReceipts, active: store.activeSession)
+        let storeID = defaults.string(forKey: "watchStoreID") ?? UUID().uuidString
+        defaults.set(storeID, forKey: "watchStoreID")
+        var snapshot = WatchSnapshot(
+            revision: revision, storeID: UUID(uuidString: storeID), receipts: store.watchReceipts, active: store.activeSession
+        )
         snapshot.plans = store.workouts.filter { !$0.entries.isEmpty }.map {
             WatchPlan(id: $0.id, name: $0.name, exercises: $0.entries.map(\.exerciseID), restSeconds: $0.restDuration)
         }
         var ids = Set(snapshot.plans.flatMap(\.exercises))
         ids.formUnion(snapshot.active?.exercises.map(\.exerciseID) ?? [])
+        snapshot.bodyweight = ids.filter(store.isBodyweight)
         for id in ids {
             snapshot.names[id] = store.exercise(id).name
             snapshot.targets[id] = store.planSpecs(for: id)
@@ -65,18 +70,25 @@ final class PhoneSync {
 
     private func updateActivity() async {
         let session = store.activeSession
-        defer { WidgetCenter.shared.reloadTimelines(ofKind: "GymHome") }
+        let state = session.map { session in
+            WorkoutActivity.ContentState(
+                name: session.currentExercise.map { store.exercise($0.exerciseID).name } ?? "Все подходы выполнены",
+                values: session.currentExercise.flatMap { exercise in
+                    session.currentSet.map { Fmt.setLine($0.spec, bodyweight: store.isBodyweight(exercise.exerciseID)) }
+                },
+                done: session.doneSets, total: session.totalSets,
+                restEnd: store.restEnd(of: session)
+            )
+        }
+        SharedWorkout.state = state
+        WidgetCenter.shared.reloadTimelines(ofKind: "GymHome")
         for activity in Activity<WorkoutActivity>.activities where activity.attributes.sessionID != session?.id {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
-        guard let session, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = WorkoutActivity.ContentState(
-            name: session.currentExercise.map { store.exercise($0.exerciseID).name } ?? "Все подходы выполнены",
-            weight: session.currentSet?.weight, reps: session.currentSet?.reps,
-            done: session.doneSets, total: session.totalSets,
-            restEnd: session.restEnd(seconds: session.workoutID.flatMap { store.workout($0)?.restDuration } ?? 120)
-        )
-        let content = ActivityContent(state: state, staleDate: nil)
+        guard let session, let state, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        // Stale from the end of the rest: the widget is drawn again then and drops the timer.
+        let restEnd = state.restEnd.flatMap { $0 > Date() ? $0 : nil }
+        let content = ActivityContent(state: state, staleDate: restEnd)
         if let activity = Activity<WorkoutActivity>.activities.first(where: { $0.attributes.sessionID == session.id }) {
             await activity.update(content)
         } else if UIApplication.shared.applicationState == .active {

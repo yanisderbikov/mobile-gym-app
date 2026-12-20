@@ -36,6 +36,7 @@ struct ProgressScreen: View {
         .environment(\.defaultMinListRowHeight, 1)
         .contentMargins(.bottom, Metrics.screenPadding, for: .scrollContent)
         .screenBackground()
+        .hardTopScrollEdge()
         .navigationTitle(theme.heading("Прогресс"))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .confirmationDialog(
@@ -139,7 +140,7 @@ struct ProgressScreen: View {
         } else {
             ForEach(exerciseIDs, id: \.self) { exerciseID in
                 Button {
-                    open(.exercise(exerciseID))
+                    open(.exerciseStats(exerciseID))
                 } label: {
                     ProgressExerciseCard(exerciseID: exerciseID, today: today)
                 }

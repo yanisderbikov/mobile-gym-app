@@ -74,7 +74,7 @@ struct SessionSummaryView: View {
             }
             GridRow {
                 tile(value: "\(summary.totalReps)", caption: "Повторения")
-                tile(value: Fmt.volume(summary.volumeKg), caption: "Объём")
+                tile(value: Fmt.volume(summary.volumeKg), caption: "Поднято")
             }
         }
     }
@@ -113,7 +113,7 @@ struct SessionSummaryView: View {
 
     private func recordRow(_ record: SessionRecord) -> some View {
         let exercise = store.exercise(record.exerciseID)
-        let values = recordValues(record, bodyweight: exercise.isBodyweight)
+        let values = recordValues(record, exercise: exercise)
         return HStack(alignment: .center, spacing: 12) {
             Image(systemName: "trophy.fill")
                 .font(.system(size: 22, weight: .semibold))
@@ -125,7 +125,8 @@ struct SessionSummaryView: View {
                     .font(.headline)
                     .foregroundStyle(theme.textPrimary)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(2)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("Было: \(values.previous)")
                     .font(.subheadline)
@@ -149,7 +150,8 @@ struct SessionSummaryView: View {
     }
 
     /// New and previous best of a record: kilograms for weight records, reps otherwise.
-    private func recordValues(_ record: SessionRecord, bodyweight: Bool) -> (new: String, previous: String) {
+    private func recordValues(_ record: SessionRecord, exercise: ExerciseDef) -> (new: String, previous: String) {
+        let bodyweight = exercise.isBodyweight
         switch record.kind {
         case .weight:
             let prefix = bodyweight ? "+" : ""
@@ -163,8 +165,8 @@ struct SessionSummaryView: View {
             return (new, previous)
         case .reps:
             return (
-                SessionText.times(Int(record.value.rounded())),
-                SessionText.times(Int(record.previous.rounded()))
+                exercise.countLabel(Int(record.value.rounded())),
+                exercise.countLabel(Int(record.previous.rounded()))
             )
         }
     }

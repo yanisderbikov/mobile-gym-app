@@ -87,6 +87,8 @@ struct WorkoutSession: Codable, Identifiable, Hashable {
     /// The exercise the user is on. Validated through `currentExerciseIndex`.
     var cursorExerciseID: UUID?
     var restSkippedThrough: Date?
+    /// Rest between sets, copied from the workout: the workout may be deleted while the session runs.
+    var restSeconds: Int?
     var selectedSetID: UUID?
     var completionCounter: Int
 
@@ -120,6 +122,7 @@ struct WorkoutSession: Codable, Identifiable, Hashable {
         exercises = try c.decodeIfPresent([SessionExercise].self, forKey: .exercises) ?? []
         cursorExerciseID = try c.decodeIfPresent(UUID.self, forKey: .cursorExerciseID)
         restSkippedThrough = try c.decodeIfPresent(Date.self, forKey: .restSkippedThrough)
+        restSeconds = try c.decodeIfPresent(Int.self, forKey: .restSeconds)
         selectedSetID = try c.decodeIfPresent(UUID.self, forKey: .selectedSetID)
         let maxOrder = exercises.flatMap(\.sets).compactMap(\.doneOrder).max() ?? -1
         completionCounter = max(try c.decodeIfPresent(Int.self, forKey: .completionCounter) ?? 0, maxOrder + 1)
@@ -183,15 +186,66 @@ extension WorkoutSession {
 
     var canUndo: Bool { lastCompletedPosition != nil }
 
-    /// Time of the latest completed set (for the rest timer).
+    /// End of the current rest. `nil` when the timer is off, was skipped, or there is nothing left to do.
     func restEnd(seconds: Int) -> Date? {
         guard seconds > 0, currentSet != nil, let last = lastCompletionDate,
               last > (restSkippedThrough ?? .distantPast) else { return nil }
         return last.addingTimeInterval(Double(seconds))
     }
 
+    /// Time of the latest completed set.
     var lastCompletionDate: Date? {
         exercises.flatMap(\.sets).compactMap(\.completedAt).max()
+    }
+
+    /// A pause this long after the last set means the workout was simply not closed in time.
+    static let forgottenAfter: TimeInterval = 3600
+
+    /// `true` when the user obviously left without tapping "Закончить".
+    func isForgotten(at date: Date) -> Bool {
+        guard let last = lastCompletionDate else { return false }
+        return date.timeIntervalSince(last) > Self.forgottenAfter
+    }
+
+    /// When a workout finished at `date` really ended. A forgotten one ended with its last set: otherwise it would
+    /// be recorded (and exported to Apple Health) as a 20-hour workout on the wrong day.
+    func endDate(finishingAt date: Date) -> Date {
+        let end = isForgotten(at: date) ? (lastCompletionDate ?? date) : date
+        return max(startedAt, end)
+    }
+
+    /// What has to be remembered for next time after this workout: the sets per exercise that was performed.
+    /// `plan` returns the sets remembered so far.
+    ///
+    /// - The full list of sets of an exercise becomes its plan. If it was added once more as an extra round,
+    ///   the first card counts, not the finisher.
+    /// - An exercise swapped for an analog mid-way (and that analog) only did a part of the sets. Their number says
+    ///   nothing, so the old one stays, but the weights and reps that were really lifted are remembered.
+    func rememberedSets(plan: (String) -> [SetSpec]) -> [String: [SetSpec]] {
+        var result: [String: [SetSpec]] = [:]
+        for (id, cards) in Dictionary(grouping: exercises.filter(\.isStarted), by: \.exerciseID) {
+            if let full = cards.first(where: \.updatesPlan) {
+                result[id] = full.sets.map(\.spec)
+            } else {
+                result[id] = Self.merge(done: cards.flatMap(\.doneSets).map(\.spec), into: plan(id))
+            }
+        }
+        return result
+    }
+
+    /// Writes the performed sets over the beginning of `plan`. The sets that were not reached follow the last
+    /// performed one if they had the same value before, like in the set editors.
+    private static func merge(done: [SetSpec], into plan: [SetSpec]) -> [SetSpec] {
+        guard let last = done.last else { return plan }
+        guard !plan.isEmpty else { return Array(done.prefix(Limits.maxSetsPerExercise)) }
+        guard done.count < plan.count else { return Array(done.prefix(plan.count)) }
+        let replaced = plan[done.count - 1]
+        return done + plan.dropFirst(done.count).map { old in
+            SetSpec(
+                weight: old.weight == replaced.weight ? last.weight : old.weight,
+                reps: old.reps == replaced.reps ? last.reps : old.reps
+            )
+        }
     }
 
     func exercise(_ id: UUID) -> SessionExercise? {

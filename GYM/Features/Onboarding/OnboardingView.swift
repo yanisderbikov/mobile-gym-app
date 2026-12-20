@@ -184,11 +184,11 @@ struct OnboardingView: View {
                         focus: $focus,
                         onWeight: { value in
                             weightKg = value
-                            applyLateCommit { $0.weightKg = value > 0 ? value : nil }
+                            applyLateCommit { $0.setWeight(value) }
                         },
                         onHeight: { value in
                             heightCm = value
-                            applyLateCommit { $0.heightCm = value > 0 ? value : nil }
+                            applyLateCommit { $0.setHeight(value) }
                         }
                     )
                     ProfileCaption("Можно пропустить и заполнить позже в профиле")
@@ -232,7 +232,7 @@ struct OnboardingView: View {
                 ProfileStatusLine(kind: healthResult.kind, text: healthResult.message)
                     .padding(.horizontal, 4)
             }
-            if healthSyncEnabled {
+            if healthSyncEnabled, health.canSaveWorkouts {
                 ProfileCaption("Синхронизация включена: завершённые тренировки будут сохраняться в\u{00A0}Apple\u{00A0}Health. Отключить можно в профиле.")
             }
         }
@@ -244,7 +244,9 @@ struct OnboardingView: View {
         isLoadingHealth = true
         Task { @MainActor in
             let granted = await health.requestAccess()
-            guard granted else {
+            let snapshot = granted ? await health.readBody() : .init()
+            // iOS says "handled" even when everything was declined: nothing to read and nothing to write is a refusal.
+            guard granted, health.canSaveWorkouts || !snapshot.isEmpty else {
                 Haptics.warning()
                 withAnimation(.easeInOut(duration: 0.2)) {
                     healthResult = .denied
@@ -252,12 +254,11 @@ struct OnboardingView: View {
                 }
                 return
             }
-            let snapshot = await health.readBody()
             Haptics.success()
             withAnimation(.easeInOut(duration: 0.2)) {
                 healthSyncEnabled = true
-                if let weight = snapshot.weightKg { weightKg = weight }
-                if let height = snapshot.heightCm { heightCm = height }
+                if let weight = snapshot.weight { weightKg = weight.value }
+                if let height = snapshot.height { heightCm = height.value }
                 healthResult = ProfileHealthResult(snapshot: snapshot)
                 isLoadingHealth = false
             }
@@ -337,12 +338,10 @@ struct OnboardingView: View {
     private func complete(_ gender: Gender) {
         guard !store.isOnboarded else { return }
         Haptics.success()
-        store.completeOnboarding(UserProfile(
-            gender: gender,
-            weightKg: weightKg > 0 ? weightKg : nil,
-            heightCm: heightCm > 0 ? heightCm : nil,
-            healthSyncEnabled: healthSyncEnabled
-        ))
+        var profile = UserProfile(gender: gender, healthSyncEnabled: healthSyncEnabled)
+        if weightKg > 0 { profile.setWeight(weightKg) }
+        if heightCm > 0 { profile.setHeight(heightCm) }
+        store.completeOnboarding(profile)
     }
 
     /// Safety net: a field that commits only after the profile was created (it flushes its text when it

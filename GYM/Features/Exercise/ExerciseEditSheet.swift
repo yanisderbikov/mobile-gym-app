@@ -166,7 +166,8 @@ struct ExerciseEditSheet: View {
                     .tint(theme.tint)
                     .scrollContentBackground(.hidden)
                     .focused($focus, equals: .notes)
-                    .frame(minHeight: 132)
+                    // Fixed: long notes scroll inside, so the line being typed never goes under the keyboard.
+                    .frame(height: 148)
                     .accessibilityLabel("Заметки по технике")
                 if notes.isEmpty {
                     // Hint inside the empty editor; taps go through to the editor.

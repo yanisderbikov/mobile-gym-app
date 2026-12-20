@@ -101,7 +101,8 @@ struct ExercisePickerView: View {
         case .add:
             if tokens.isEmpty && filter == nil {
                 let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                let recent = store.recentExerciseIDs().compactMap { byID[$0] }
+                let recent = store.recentExerciseIDs(limit: 8 + blocked.count)
+                    .filter { !blocked.contains($0) }.prefix(8).compactMap { byID[$0] }
                 if !recent.isEmpty {
                     sections.append(ExercisePickerSection(id: "recent", title: "Недавние", exercises: recent))
                 }

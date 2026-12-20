@@ -17,8 +17,6 @@ private enum SessionSheet: Identifiable {
 /// The running workout: the header with the clock, the exercise list and the pinned bottom panel.
 struct SessionWorkoutView: View {
     let session: WorkoutSession
-    /// `false` while another screen (the exercise screen) is pushed on top.
-    let isFrontmost: Bool
     let onOpenExercise: (UUID) -> Void
     /// Finish and record the progress (the confirmation already happened).
     let onFinish: () -> Void
@@ -34,12 +32,15 @@ struct SessionWorkoutView: View {
     @State private var focusArrived = false
     @State private var sheet: SessionSheet?
     @State private var isDiscardAlertPresented = false
+    @State private var isForgottenAlertPresented = false
+    /// The user chose to go on with this old workout: do not ask again until the next long break.
+    @State private var continuedAfter: Date?
     @State private var revealExerciseID: UUID?
     /// "<" and ">" ignore taps until this moment: a second tap on "Готово" must not land on the arrows
     /// that reappear in the same place.
     @State private var arrowsLockedUntil = Date.distantPast
-    /// Guards ">" against an accidental double tap.
-    @State private var lastCompletionTap = Date.distantPast
+    /// Guards "<" and ">" against an accidental double tap.
+    @State private var lastArrowTap = Date.distantPast
 
     var body: some View {
         VStack(spacing: 0) {
@@ -80,6 +81,18 @@ struct SessionWorkoutView: View {
         } message: {
             Text("Выполненные подходы не сохранятся.")
         }
+        .alert("Тренировка не закончена", isPresented: $isForgottenAlertPresented) {
+            Button("Сохранить", action: onFinish)
+            Button("Продолжить", role: .cancel) { continuedAfter = session.lastCompletionDate }
+        } message: {
+            if let last = session.lastCompletionDate {
+                Text("Последний подход был \(SessionText.moment(last)). Сохранить тренировку с этим временем окончания?")
+            }
+        }
+        .task { await askAboutForgottenWorkout() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await askAboutForgottenWorkout() }
+        }
         .onChange(of: focus) { _, newFocus in
             focusChanged(to: newFocus)
         }
@@ -101,11 +114,16 @@ struct SessionWorkoutView: View {
         )
     }
 
+    private func acceptArrowTap() -> Bool {
+        let now = Date()
+        guard now >= arrowsLockedUntil, now.timeIntervalSince(lastArrowTap) >= 0.25 else { return false }
+        lastArrowTap = now
+        return true
+    }
+
     /// ">" — the set is done, the panel moves on to the next one.
     private func completeSet() {
-        let now = Date()
-        guard now >= arrowsLockedUntil, now.timeIntervalSince(lastCompletionTap) >= 0.3 else { return }
-        lastCompletionTap = now
+        guard acceptArrowTap() else { return }
         withAnimation(SessionMotion.quick) {
             store.completeCurrentSet()
         }
@@ -117,7 +135,7 @@ struct SessionWorkoutView: View {
 
     /// "<" — the previous set is current and not done again.
     private func undoSet() {
-        guard Date() >= arrowsLockedUntil else { return }
+        guard acceptArrowTap() else { return }
         withAnimation(SessionMotion.quick) {
             store.undoLastSet()
         }
@@ -152,7 +170,7 @@ struct SessionWorkoutView: View {
 
     private func finishEditing() {
         guard isEditing else { return }
-        arrowsLockedUntil = Date().addingTimeInterval(0.35)
+        arrowsLockedUntil = Date().addingTimeInterval(0.25)
         withAnimation(SessionMotion.quick) {
             isEditing = false
         }
@@ -227,6 +245,15 @@ struct SessionWorkoutView: View {
     }
 
     // MARK: - Leaving
+
+    /// Opened again long after the last set: most likely the user forgot to tap "Закончить".
+    private func askAboutForgottenWorkout() async {
+        // An alert requested while the screen is still sliding in gets lost.
+        try? await Task.sleep(for: .milliseconds(700))
+        guard !Task.isCancelled, sheet == nil, !isDiscardAlertPresented, store.activeSession?.id == session.id,
+              session.isForgotten(at: Date()), continuedAfter != session.lastCompletionDate else { return }
+        isForgottenAlertPresented = true
+    }
 
     /// Collapses the screen. The workout keeps running and can be reopened from the home screen.
     private func minimize() {

@@ -24,6 +24,35 @@ struct UserProfile: Codable, Equatable {
     var heightCm: Double?
     /// When `true` the app refreshes weight/height from Apple Health and writes finished workouts to it.
     var healthSyncEnabled: Bool
+    /// When the values were typed in or measured. Apple Health only replaces them with a newer measurement.
+    private(set) var weightDate: Date?
+    private(set) var heightDate: Date?
+
+    /// Typed in by the user. Zero clears the value.
+    mutating func setWeight(_ kg: Double, at date: Date = Date()) {
+        weightKg = kg > 0 ? kg : nil
+        weightDate = date
+    }
+
+    mutating func setHeight(_ cm: Double, at date: Date = Date()) {
+        heightCm = cm > 0 ? cm : nil
+        heightDate = date
+    }
+
+    /// Measured values from Apple Health. An older measurement never overrides what the user typed later.
+    mutating func takeMeasured(weight: Measured?, height: Measured?) {
+        if let weight, weight.date > (weightDate ?? .distantPast) {
+            (weightKg, weightDate) = (weight.value, weight.date)
+        }
+        if let height, height.date > (heightDate ?? .distantPast) {
+            (heightCm, heightDate) = (height.value, height.date)
+        }
+    }
+
+    struct Measured: Equatable {
+        var value: Double
+        var date: Date
+    }
 
     init(gender: Gender, weightKg: Double? = nil, heightCm: Double? = nil, healthSyncEnabled: Bool = false) {
         self.gender = gender
@@ -38,6 +67,8 @@ struct UserProfile: Codable, Equatable {
         weightKg = try c.decodeIfPresent(Double.self, forKey: .weightKg)
         heightCm = try c.decodeIfPresent(Double.self, forKey: .heightCm)
         healthSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .healthSyncEnabled) ?? false
+        weightDate = try c.decodeIfPresent(Date.self, forKey: .weightDate)
+        heightDate = try c.decodeIfPresent(Date.self, forKey: .heightDate)
     }
 }
 

@@ -5,8 +5,8 @@ import SwiftUI
 /// Behaviour tuned for the gym:
 /// - when it gets focus the field empties and shows the old value as a placeholder, so typing replaces the value
 ///   without deleting digits first; leaving it empty keeps the old value;
-/// - the value is committed once, when editing ends (focus lost, "Готово", or the view disappears) —
-///   never per keystroke.
+/// - the value is committed when editing ends (focus lost, "Готово", the view disappears) or the app leaves
+///   the foreground — never per keystroke.
 ///
 /// Focus is owned by the parent so it can move between fields and dismiss the keyboard:
 ///
@@ -66,6 +66,10 @@ struct NumericField<Field: Hashable>: View {
                 let filtered = sanitize(newText)
                 if filtered != newText { text = filtered }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                // iOS may kill the app in the background: what was typed must be saved by then.
+                if isEditing { commit() }
+            }
             .onDisappear {
                 if isEditing { endEditing() }
             }
@@ -102,13 +106,20 @@ struct NumericField<Field: Hashable>: View {
 
     private func endEditing() {
         isEditing = false
-        if let parsed = parse(text) {
-            let clamped = clamp(parsed)
-            if clamped != value { onCommit(clamped) }
+        if let clamped = commit() {
             text = (showsPlaceholderForZero && clamped == 0) ? "" : formatted(clamped)
         } else {
             syncFromValue()
         }
+    }
+
+    /// Hands the typed value over. `nil` when nothing valid was typed.
+    @discardableResult
+    private func commit() -> Double? {
+        guard let parsed = parse(text) else { return nil }
+        let clamped = clamp(parsed)
+        if clamped != value { onCommit(clamped) }
+        return clamped
     }
 
     private func parse(_ text: String) -> Double? {

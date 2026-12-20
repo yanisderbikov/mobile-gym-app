@@ -243,17 +243,17 @@ private struct HistorySessionRecordRow: View {
     private var newText: String {
         switch record.kind {
         case .weight: return Fmt.weightLabel(record.value, bodyweight: exercise.isBodyweight)
-        case .reps: return Fmt.reps(Int(record.value.rounded()))
+        case .reps: return exercise.countLabel(Int(record.value.rounded()))
         }
     }
 
     private var oldText: String {
         switch record.kind {
         case .weight:
-            guard record.previous > 0 else { return "раньше без веса" }
+            guard record.previous > 0 || !exercise.isBodyweight else { return "было без веса" }
             return "было \(Fmt.weightLabel(record.previous, bodyweight: exercise.isBodyweight))"
         case .reps:
-            return "было \(Int(record.previous.rounded()))"
+            return "было \(exercise.countLabel(Int(record.previous.rounded())))"
         }
     }
 }
@@ -270,7 +270,7 @@ private struct HistorySessionExerciseCard: View {
         let definition = store.exercise(exercise.exerciseID)
 
         VStack(alignment: .leading, spacing: 6) {
-            NavigationLink(value: Route.exercise(exercise.exerciseID)) {
+            NavigationLink(value: Route.exerciseStats(exercise.exerciseID)) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(definition.name)

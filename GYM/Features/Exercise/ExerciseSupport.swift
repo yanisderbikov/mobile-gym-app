@@ -48,7 +48,8 @@ enum ExerciseText {
 
     /// "Грудь · Штанга".
     static func meta(_ exercise: ExerciseDef) -> String {
-        "\(exercise.muscle.title) · \(exercise.equipment.title)"
+        let (muscle, equipment) = (exercise.muscle.title, exercise.equipment.title)
+        return muscle == equipment ? muscle : "\(muscle) · \(equipment)"
     }
 
     static func isUniform(_ sets: [SetSpec]) -> Bool {

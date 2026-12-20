@@ -37,7 +37,7 @@ struct SessionHeader: View {
                 .font(.headline)
                 .foregroundStyle(theme.textPrimary)
                 .multilineTextAlignment(.center)
-                .lineLimit(2)
+                .lineLimit(3)
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)

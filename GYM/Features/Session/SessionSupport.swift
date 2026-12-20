@@ -7,6 +7,11 @@ enum SessionText {
         "\(done) из \(total) \(Fmt.plural(total, "подхода", "подходов", "подходов"))"
     }
 
+    /// "вчера в 19:55".
+    static func moment(_ date: Date) -> String {
+        "\(Fmt.relativeDay(date).lowercased()) в \(date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ru_RU"))))"
+    }
+
     /// Values of the sets of one exercise without the set count:
     /// "30 кг × 10", "30–40 кг", "Свой вес × 8–12".
     static func setValues(_ sets: [SetSpec], bodyweight: Bool) -> String {
@@ -14,11 +19,6 @@ enum SessionText {
         let countSuffix = " · \(Fmt.sets(sets.count))"
         guard summary.hasSuffix(countSuffix) else { return summary }
         return String(summary.dropLast(countSuffix.count))
-    }
-
-    /// "12 раз", "3 раза".
-    static func times(_ n: Int) -> String {
-        "\(n) \(Fmt.plural(n, "раз", "раза", "раз"))"
     }
 }
 

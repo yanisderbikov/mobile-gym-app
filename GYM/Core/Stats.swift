@@ -119,7 +119,8 @@ enum StatsEngine {
             performed[exercise.exerciseID, default: []].append(contentsOf: done)
             let extra = isBodyweight(exercise.exerciseID) ? (bodyWeightKg ?? 0) : 0
             for set in done {
-                totalReps += set.reps
+                // Seconds of a plank are not repetitions.
+                if !ExerciseCatalog.timedIDs.contains(exercise.exerciseID) { totalReps += set.reps }
                 volume += (set.weight + extra) * Double(set.reps)
             }
         }

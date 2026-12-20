@@ -54,7 +54,7 @@ struct SessionPanel: View {
                 .padding(.horizontal, Metrics.screenPadding)
                 .padding(.vertical, 12)
         }
-        .background(theme.surface, ignoresSafeAreaEdges: .bottom)
+        .background(theme.surface.ignoresSafeArea(edges: .bottom))
     }
 
     @ViewBuilder
@@ -147,40 +147,73 @@ struct SessionPanel: View {
                 if let pulse = store.watchPulse, pulse.sessionID == session.id {
                     TimelineView(.periodic(from: .now, by: 5)) { context in
                         if context.date.timeIntervalSince(pulse.date) < 30 {
-                            Text("♥ \(pulse.bpm)").font(.footnote.bold()).foregroundStyle(.red)
+                            HStack(spacing: 3) {
+                                Image(systemName: "heart.fill").foregroundStyle(theme.tint)
+                                Text("\(pulse.bpm)").monospacedDigit().foregroundStyle(theme.textPrimary)
+                            }
+                            .font(.footnote.bold())
+                            .fixedSize()
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Пульс \(pulse.bpm)")
                         }
                     }
                 }
                 restClock
             }
+            // Room for the rest button, so the panel does not jump when the rest starts and ends.
+            .frame(minHeight: 32)
         }
     }
 
     /// The phone and watch count down from the same completion timestamp.
     @ViewBuilder
     private var restClock: some View {
-        let seconds = session.workoutID.flatMap { store.workout($0)?.restDuration } ?? 120
-        if let end = session.restEnd(seconds: seconds) {
+        if let end = store.restEnd(of: session) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let remaining = ceil(end.timeIntervalSince(context.date))
                 if remaining > 0 {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("Отдых")
-                            .foregroundStyle(theme.textSecondary)
-                        Text(Fmt.duration(remaining))
-                            .fontWeight(.semibold)
-                            .monospacedDigit()
-                            .foregroundStyle(theme.textPrimary)
+                    Button {
+                        Haptics.light()
+                        store.skipRest()
+                    } label: {
+                        ViewThatFits(in: .horizontal) {
+                            restLabel(remaining, withWord: true)
+                            restLabel(remaining, withWord: false)
+                        }
                     }
-                    .font(.subheadline)
-                    .lineLimit(1)
-                    .accessibilityElement(children: .combine)
-                    .contentShape(Rectangle())
-                    .onTapGesture { store.skipRest() }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Отдых \(Fmt.duration(remaining))")
                     .accessibilityHint("Пропустить отдых")
                 }
             }
         }
+    }
+
+    private func restLabel(_ remaining: TimeInterval, withWord: Bool) -> some View {
+        HStack(spacing: 5) {
+            if withWord {
+                Text("Отдых").foregroundStyle(theme.textSecondary)
+            } else {
+                Image(systemName: "timer").foregroundStyle(theme.textSecondary)
+            }
+            Text(Fmt.duration(remaining))
+                .fontWeight(.semibold)
+                .monospacedDigit()
+                .foregroundStyle(theme.textPrimary)
+            Image(systemName: "xmark")
+                .font(.caption2.bold())
+                .foregroundStyle(theme.textSecondary)
+        }
+        .font(.subheadline)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 32)
+        .background(theme.surfaceRaised, in: Capsule())
+        .overlay(Capsule().strokeBorder(theme.stroke, lineWidth: 1))
+        // Reaches up, never down: the ">" button is right below.
+        .padding(.top, 12)
+        .contentShape(Rectangle())
+        .padding(.top, -12)
     }
 
     // MARK: Value box and inputs
@@ -313,6 +346,7 @@ struct SessionPanel: View {
             isPresented: $isFinishDialogPresented,
             doneSets: session.doneSets,
             totalSets: session.totalSets,
+            forgottenSince: session.isForgotten(at: Date()) ? session.lastCompletionDate : nil,
             onFinish: actions.finish,
             onDiscard: actions.discard,
             onConfirmDiscard: actions.confirmDiscard
@@ -388,6 +422,8 @@ private struct SessionFinishDialog: ViewModifier {
     @Binding var isPresented: Bool
     let doneSets: Int
     let totalSets: Int
+    /// Time of the last set when the workout was left open long ago.
+    let forgottenSince: Date?
     let onFinish: () -> Void
     let onDiscard: () -> Void
     let onConfirmDiscard: () -> Void
@@ -397,9 +433,10 @@ private struct SessionFinishDialog: ViewModifier {
     }
 
     private var message: String {
-        doneSets == 0
-            ? "Тренировка не будет записана."
-            : "Выполнено \(SessionText.setsOutOf(doneSets, totalSets)). Прогресс будет записан."
+        guard doneSets > 0 else { return "Тренировка не будет записана." }
+        let done = "Выполнено \(SessionText.setsOutOf(doneSets, totalSets))."
+        guard let forgottenSince else { return "\(done) Прогресс будет записан." }
+        return "\(done) Время окончания — по последнему подходу: \(SessionText.moment(forgottenSince))."
     }
 
     func body(content: Content) -> some View {

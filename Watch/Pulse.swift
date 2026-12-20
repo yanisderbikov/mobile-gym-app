@@ -24,6 +24,7 @@ final class Pulse: NSObject, ObservableObject, HKWorkoutSessionDelegate, UNUserN
         do {
             try await health.requestAuthorization(toShare: [HKObjectType.workoutType()], read: [type])
             try Task.checkCancellation()
+            guard workout == nil else { return }
             let configuration = HKWorkoutConfiguration()
             configuration.activityType = .traditionalStrengthTraining
             configuration.locationType = .indoor

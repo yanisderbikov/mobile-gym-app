@@ -18,10 +18,11 @@ struct WorkoutWidget: Widget {
                 Text(context.state.name).font(.headline).lineLimit(2)
                 HStack {
                     values(context.state)
-                    if let end = context.state.restEnd, end > Date() {
+                    let now = Date()
+                    if let end = context.state.restEnd, end > now, !context.isStale {
                         Spacer()
                         Image(systemName: "timer")
-                        Text(timerInterval: Date()...end, countsDown: true).monospacedDigit().frame(width: 60)
+                        Text(timerInterval: now...end, countsDown: true).monospacedDigit().frame(width: 60)
                     }
                 }
                 ProgressView(value: Double(context.state.done), total: Double(max(1, context.state.total))).tint(.green)
@@ -46,8 +47,8 @@ struct WorkoutWidget: Widget {
     }
 
     @ViewBuilder func values(_ state: WorkoutActivity.ContentState) -> some View {
-        if let weight = state.weight, let reps = state.reps {
-            Text("\(weight.formatted()) кг × \(reps)").font(.title2.bold().monospacedDigit())
+        if let values = state.values {
+            Text(values).font(.title2.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
         }
     }
 }

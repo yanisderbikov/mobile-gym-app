@@ -12,6 +12,8 @@ enum ExerciseCatalog {
 
     static let byID: [String: ExerciseDef] = Dictionary(builtIn.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
+    static let timedIDs: Set<String> = ["plank", "side-plank"]
+
     // MARK: - Movement patterns
 
     private enum Pattern: String {
@@ -541,4 +543,14 @@ enum ExerciseCatalog {
              "Тянись локтем к противоположному колену, меняя стороны.",
              "Не тяни голову руками и не торопись."),
     ]
+}
+
+extension ExerciseDef {
+    /// Held for time: the "reps" of these exercises are seconds.
+    var isTimed: Bool { ExerciseCatalog.timedIDs.contains(id) }
+
+    /// "12 повторений", or "60 сек" for exercises held for time.
+    func countLabel(_ count: Int) -> String {
+        isTimed ? "\(count) сек" : Fmt.reps(count)
+    }
 }

@@ -1,11 +1,14 @@
 #!/bin/bash
 # Builds GYM, signs it with your Apple ID team and installs it on the connected iPhone.
 #
-#   Tools/install_on_iphone.sh            # first connected iPhone
-#   Tools/install_on_iphone.sh <name>     # a specific device, e.g. "iHui iPhone (2)"
+#   Tools/install_on_iphone.sh            # the only available iPhone
+#   Tools/install_on_iphone.sh <name>     # a specific one, required when several are available
 #
 # Requirements: the iPhone is connected (cable or the same Wi-Fi), unlocked, with Developer Mode on,
 # and Xcode is signed in to your Apple ID (Xcode > Settings > Accounts).
+#
+# With a free Apple ID the app stops opening 7 days after the installation: run the script again, the data stays.
+# Do not delete the app from the phone, its data would be deleted with it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -35,12 +38,18 @@ for d in devices:
     if conn.get("tunnelState") == "unavailable":
         continue
     print(d.get("identifier", "") + "\t" + props.get("name", "iPhone"))
-    break
 PY
 )"
 rm -f "$DEVICES_JSON"
 if [ -z "$DEVICE" ]; then
   echo "error: no connected iPhone found. Connect and unlock the phone, then run again." >&2
+  exit 1
+fi
+if [ "$(printf '%s\n' "$DEVICE" | wc -l)" -gt 1 ]; then
+  echo "error: several iPhones are available, say which one:" >&2
+  printf '%s\n' "$DEVICE" | while IFS=$'\t' read -r _ name; do
+    echo "  Tools/install_on_iphone.sh \"$name\"" >&2
+  done
   exit 1
 fi
 DEVICE_ID="${DEVICE%%$'\t'*}"
@@ -71,4 +80,5 @@ if ! xcrun devicectl device process launch --device "$DEVICE_ID" "$BUNDLE_ID"; t
   echo "Installed. If iOS refuses to open the app, trust the developer on the phone:" >&2
   echo "Settings > General > VPN & Device Management > your Apple ID > Trust." >&2
 fi
-echo "Done."
+EXPIRES="$(security cms -D -i "$APP/embedded.mobileprovision" 2>/dev/null | plutil -extract ExpirationDate raw -o - - 2>/dev/null || true)"
+echo "Done. The app opens until ${EXPIRES:-about 7 days from now}: run this script again before that."
