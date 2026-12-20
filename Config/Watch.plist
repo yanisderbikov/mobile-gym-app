@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>WKBackgroundModes</key><array><string>workout-processing</string></array>
+<key>NSHealthShareUsageDescription</key><string>GYM показывает текущий пульс во время подходов и отдыха.</string>
+<key>NSHealthUpdateUsageDescription</key><string>GYM запускает силовую тренировку для измерения пульса на часах.</string>
+</dict></plist>

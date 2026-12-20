@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSSupportsLiveActivities</key><true/>
+    <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>gym-workout</string></array></dict></array>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>ru</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>ru</string>
+	</array>
+	<key>NSHealthShareUsageDescription</key>
+	<string>GYM читает пол, вес и рост из Apple Health, чтобы заполнить профиль.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>GYM сохраняет завершённые тренировки в Apple Health.</string>
+</dict>
+</plist>
