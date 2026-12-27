@@ -101,9 +101,7 @@ struct ExerciseScreen: View {
     private var rows: [ExerciseSetRowModel] {
         switch context {
         case .plan(let exerciseID):
-            return store.plan(for: exerciseID).map {
-                ExerciseSetRowModel(id: $0.id, weight: $0.weight, reps: $0.reps, status: .planned)
-            }
+            return store.plan(for: exerciseID).map { ExerciseSetRowModel(id: $0.id, spec: $0.spec, status: .planned) }
         case .session:
             guard let info = sessionInfo else { return [] }
             let isCurrentExercise = info.session.currentExercise?.id == info.exercise.id
@@ -117,9 +115,14 @@ struct ExerciseScreen: View {
                 } else {
                     status = .upcoming
                 }
-                return ExerciseSetRowModel(id: set.id, weight: set.weight, reps: set.reps, status: status)
+                return ExerciseSetRowModel(id: set.id, spec: set.spec, status: status)
             }
         }
+    }
+
+    /// How the exercise is recorded: today's card in a workout, the remembered setting otherwise.
+    private func style(_ definition: ExerciseDef) -> ExerciseStyle {
+        sessionInfo.map { store.style(of: $0.exercise) } ?? store.style(for: definition.id)
     }
 
     /// Field the keyboard's "Далее" jumps to: weight → reps → weight of the next set.
@@ -152,8 +155,21 @@ struct ExerciseScreen: View {
                 .padding(.bottom, 28)
             }
             .scrollDismissesKeyboard(.interactively)
-            // Number pads have no Return key: "Готово" closes the keyboard, "Далее" walks weight → reps → next set.
-            .keyboardBar(isActive: focus != nil, leading: keyboardActions) { focus = nil }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if focus != nil {
+                    // Number pads have no Return key: "Готово" closes the keyboard, "Далее" walks weight → reps → next set.
+                    KeyboardBar(leading: keyboardActions) { focus = nil }
+                } else if !statsFirst {
+                    // Everything is saved at once, but "back" alone leaves the user wondering whether it was.
+                    ExerciseBottomBar {
+                        Button("Готово") {
+                            Haptics.success()
+                            close()
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                    }
+                }
+            }
             .onChange(of: focus) { oldValue, newValue in
                 guard let newValue else { return }
                 // When the keyboard is only just coming up, wait for it: then "centre" means
@@ -171,18 +187,19 @@ struct ExerciseScreen: View {
     }
 
     private func stats(_ definition: ExerciseDef) -> some View {
-        ExerciseStatsSection(
-            stats: store.stats(for: definition.id),
-            isBodyweight: definition.isBodyweight,
-            isTimed: definition.isTimed
-        )
+        ExerciseStatsSection(stats: store.stats(for: definition.id), style: store.style(for: definition.id))
     }
 
     private var keyboardActions: [KeyboardBar.Action] {
-        guard let next = nextField else { return [] }
-        return [
-            KeyboardBar.Action(id: "next", title: "Далее", accessibilityLabel: "Следующее поле") { focus = next },
-        ]
+        var actions: [KeyboardBar.Action] = []
+        if let next = nextField {
+            actions.append(KeyboardBar.Action(id: "next", title: "Далее", accessibilityLabel: "Следующее поле") { focus = next })
+        }
+        if let current = focus, current.kind == .reps, let row = rows.first(where: { $0.id == current.setID }) {
+            let title = row.spec.toFailure ? "Убрать отказ" : "До отказа"
+            actions.append(KeyboardBar.Action(id: "failure", title: title, accessibilityLabel: title) { toggleFailure(row) })
+        }
+        return actions
     }
 
     /// Shown for a moment while the screen pops itself; the button is the way out should that ever fail.
@@ -295,11 +312,12 @@ struct ExerciseScreen: View {
     // MARK: Sets
 
     private func setsSection(_ definition: ExerciseDef) -> some View {
-        let currentRows = rows
+        let style = style(definition)
+        let isComplex = style.options.isComplex
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                SectionTitle("Подходы")
-                if let info = sessionInfo {
+                SectionTitle(isComplex ? "Как записывать" : "Подходы")
+                if let info = sessionInfo, !isComplex {
                     Text("\(info.exercise.doneCount) из \(info.exercise.sets.count)")
                         .font(.footnote.weight(.semibold))
                         .monospacedDigit()
@@ -308,29 +326,19 @@ struct ExerciseScreen: View {
                         .accessibilityLabel("Выполнено \(info.exercise.doneCount) из \(info.exercise.sets.count)")
                 }
             }
-            ExerciseSetsEditor(
-                rows: currentRows,
-                isBodyweight: definition.isBodyweight,
-                isTimed: definition.isTimed,
-                focus: $focus,
-                onWeight: { setID, weight in updateSet(setID, weight: weight) },
-                onReps: { setID, reps in updateSet(setID, reps: reps) },
-                onAdd: addSet,
-                onRemove: requestRemoval
-            )
-            .confirmationDialog(
-                "Удалить выполненный подход?",
-                isPresented: Binding(
-                    get: { setPendingRemoval != nil },
-                    set: { if !$0 { setPendingRemoval = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: setPendingRemoval
-            ) { row in
-                Button("Удалить подход", role: .destructive) { removeSet(row.id) }
-                Button("Отмена", role: .cancel) {}
-            } message: { row in
-                Text("«\(Fmt.setLine(row.spec, bodyweight: definition.isBodyweight))» пропадёт из этой тренировки.")
+            // What is already done today was done one way or the other.
+            if sessionInfo?.exercise.isStarted != true {
+                ExerciseModePicker(isComplex: isComplex) { value in
+                    afterTyping {
+                        withAnimation(.easeInOut(duration: 0.2)) { store.setComplex(value, for: definition.id) }
+                    }
+                }
+            }
+            if isComplex {
+                ExerciseComplexCard()
+            } else {
+                recordingChips(definition, style: style)
+                setsEditor(style: style)
             }
             if let caption = setsCaption {
                 Text(caption)
@@ -342,17 +350,76 @@ struct ExerciseScreen: View {
         }
     }
 
+    /// Switches for the whole exercise; a single set is made "до отказа" from the bar above the keyboard.
+    private func recordingChips(_ definition: ExerciseDef, style: ExerciseStyle) -> some View {
+        let open = rows.filter { $0.status != .done }
+        // With everything done the switch is a note about what was done.
+        let scope = open.isEmpty ? rows : open
+        let isToFailure = !scope.isEmpty && scope.allSatisfy(\.spec.toFailure)
+        return ExerciseFlowLayout(spacing: 8, lineSpacing: 0) {
+            ExerciseChip(title: "До отказа", isSelected: isToFailure) {
+                Haptics.light()
+                afterTyping {
+                    switch context {
+                    case .plan(let exerciseID): store.setPlanToFailure(!isToFailure, exerciseID: exerciseID)
+                    case .session(let id): store.setSessionToFailure(!isToFailure, exerciseID: id)
+                    }
+                }
+            }
+            ExerciseChip(title: style.side.prefix(1).uppercased() + style.side.dropFirst(), isSelected: style.options.perSide) {
+                Haptics.light()
+                store.setPerSide(!style.options.perSide, for: definition.id)
+            }
+        }
+    }
+
+    private func setsEditor(style: ExerciseStyle) -> some View {
+        ExerciseSetsEditor(
+            rows: rows,
+            style: style,
+            focus: $focus,
+            onWeight: { setID, weight in updateSet(setID, weight: weight) },
+            onReps: { setID, reps in updateSet(setID, reps: reps) },
+            onAdd: addSet,
+            onRemove: requestRemoval
+        )
+        .confirmationDialog(
+            "Удалить выполненный подход?",
+            isPresented: Binding(
+                get: { setPendingRemoval != nil },
+                set: { if !$0 { setPendingRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: setPendingRemoval
+        ) { row in
+            Button("Удалить подход", role: .destructive) { removeSet(row.id) }
+            Button("Отмена", role: .cancel) {}
+        } message: { row in
+            Text("«\(Fmt.setLine(row.spec, style))» пропадёт из этой тренировки.")
+        }
+    }
+
     private var setsCaption: String? {
         switch context {
         case .plan(let exerciseID):
             if store.activeSession?.exercises.contains(where: { $0.exerciseID == exerciseID }) == true {
                 return "Это упражнение есть в идущей тренировке. Меняй вес и подходы там: после неё запомнятся они."
             }
-            return "Эти вес и подходы подставятся, когда будешь делать упражнение в следующий раз."
+            return store.options(for: exerciseID).isComplex
+                ? "Сохраняется сразу. Прежние вес и подходы не пропадут, если передумаешь."
+                : "Сохраняется сразу. Эти вес и подходы подставятся, когда будешь делать упражнение в следующий раз."
         case .session:
-            return sessionInfo?.exercise.isStarted == true
+            guard let info = sessionInfo, !info.exercise.options.isComplex else { return nil }
+            let main = info.session.exercises.first {
+                $0.exerciseID == info.exercise.exerciseID && $0.isStarted && $0.updatesPlan
+            }
+            if let main, main.id != info.exercise.id {
+                return "Это дополнительный заход: в следующий раз подставятся вес и подходы первого."
+            }
+            guard info.exercise.isStarted else { return "Вес и подходы запомнятся, если сделаешь хотя бы один подход." }
+            return info.exercise.updatesPlan
                 ? "Вес и подходы запомнятся, когда закончишь тренировку."
-                : "Вес и подходы запомнятся, если сделаешь хотя бы один подход."
+                : "Вес и повторы запомнятся, а число подходов останется прежним."
         }
     }
 
@@ -410,9 +477,37 @@ struct ExerciseScreen: View {
     private func updateSet(_ setID: UUID, weight: Double? = nil, reps: Int? = nil) {
         switch context {
         case .plan(let exerciseID):
-            store.updatePlanSet(exerciseID: exerciseID, setID: setID, weight: weight, reps: reps)
+            if reps == 0 {
+                // The field never hands over a typed 0: it restores a set to failure after an edit was given up.
+                store.updatePlanSet(exerciseID: exerciseID, setID: setID, toFailure: true)
+            } else {
+                store.updatePlanSet(exerciseID: exerciseID, setID: setID, weight: weight, reps: reps)
+            }
         case .session(let id):
             store.updateSessionSet(exerciseID: id, setID: setID, weight: weight, reps: reps)
+        }
+    }
+
+    /// Runs a change once the number being typed has been saved: it is handed over when the field loses focus,
+    /// one update later, and would otherwise undo the change.
+    private func afterTyping(_ change: @escaping () -> Void) {
+        guard focus != nil else { return change() }
+        focus = nil
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            change()
+        }
+    }
+
+    private func toggleFailure(_ row: ExerciseSetRowModel) {
+        Haptics.light()
+        let toFailure = !row.spec.toFailure
+        switch context {
+        case .plan(let exerciseID):
+            afterTyping { store.updatePlanSet(exerciseID: exerciseID, setID: row.id, toFailure: toFailure) }
+        case .session(let id):
+            // The keyboard stays: now the number that came out can be typed.
+            store.updateSessionSet(exerciseID: id, setID: row.id, toFailure: toFailure)
         }
     }
 

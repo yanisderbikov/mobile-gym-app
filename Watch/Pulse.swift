@@ -5,6 +5,9 @@ import UserNotifications
 final class Pulse: NSObject, ObservableObject, HKWorkoutSessionDelegate, UNUserNotificationCenterDelegate {
     @Published private(set) var bpm: Int?
     var onSample: ((Int, Date) -> Void)?
+    /// Another app took over the measurement. Only the user may take it back: starting ours would end a workout
+    /// that is being recorded there.
+    private(set) var isTakenOver = false
     private let health = HKHealthStore()
     private var workout: HKWorkoutSession?
     private var query: HKAnchoredObjectQuery?
@@ -20,6 +23,7 @@ final class Pulse: NSObject, ObservableObject, HKWorkoutSessionDelegate, UNUserN
 
     @MainActor func start() async {
         guard HKHealthStore.isHealthDataAvailable(), workout == nil else { return }
+        isTakenOver = false
         let type = HKQuantityType(.heartRate)
         do {
             try await health.requestAuthorization(toShare: [HKObjectType.workoutType()], read: [type])
@@ -68,7 +72,10 @@ final class Pulse: NSObject, ObservableObject, HKWorkoutSessionDelegate, UNUserN
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        DispatchQueue.main.async { if self.workout === workoutSession { self.stop() } }
+        DispatchQueue.main.async {
+            if (error as? HKError)?.code == .errorAnotherWorkoutSessionStarted { self.isTakenOver = true }
+            if self.workout === workoutSession { self.stop() }
+        }
     }
 
     @MainActor func schedule(_ end: Date?) async {

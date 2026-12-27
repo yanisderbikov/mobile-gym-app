@@ -144,7 +144,7 @@ struct ProgressHistoryCard: View {
             ProgressCardTitle(text: row.title)
                 .padding(.bottom, 2)
             detail("\(Fmt.relativeDay(row.date, now: today)) · \(Fmt.durationWords(row.duration))")
-            detail("\(Fmt.sets(row.doneSets)) · \(Fmt.volume(row.volumeKg))")
+            detail(row.isComplexOnly ? "Комплекс" : "\(Fmt.sets(row.doneSets)) · \(Fmt.volume(row.volumeKg))")
         }
         // Without this a stack that gets a fixed height shrinks scalable text instead of using the free space.
         .fixedSize(horizontal: false, vertical: true)
@@ -185,7 +185,7 @@ struct ProgressExerciseCard: View {
                 if typeSize >= .xLarge {
                     // Large text: one column, so nothing has to be squeezed next to the record.
                     VStack(alignment: .leading, spacing: 2) {
-                        lastTime(stats.last, bodyweight: exercise.isBodyweight)
+                        lastTime(stats.last, exercise: exercise)
                         if let record {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 recordCaption
@@ -198,7 +198,7 @@ struct ProgressExerciseCard: View {
                 } else {
                     HStack(alignment: .lastTextBaseline, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            lastTime(stats.last, bodyweight: exercise.isBodyweight)
+                            lastTime(stats.last, exercise: exercise)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -224,14 +224,15 @@ struct ProgressExerciseCard: View {
     /// "Прошлый раз · Вчера" and under it "80 кг × 8 · 4 подхода". Two short lines on purpose:
     /// together they do not fit into one line on an iPhone, and a wrapped line breaks in ugly places.
     @ViewBuilder
-    private func lastTime(_ last: ExerciseStatPoint?, bodyweight: Bool) -> some View {
+    private func lastTime(_ last: ExerciseStatPoint?, exercise: ExerciseDef) -> some View {
         if let last {
             Text("Прошлый раз · \(Fmt.relativeDay(last.date, now: today))")
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             // One line that shrinks a little when needed: a wrapped line would end with a lonely "·".
-            Text(Fmt.planSummary(last.sets, bodyweight: bodyweight))
+            // "На каждую ногу" is left to the exercise screen: here it would shrink the numbers.
+            Text(Fmt.planSummary(last.sets, exercise.style(ExerciseOptions(isComplex: last.options.isComplex))))
                 .fontWeight(.medium)
                 .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)

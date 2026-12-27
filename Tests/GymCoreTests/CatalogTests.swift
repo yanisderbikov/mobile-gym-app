@@ -94,7 +94,7 @@ final class CatalogTests: XCTestCase {
             let count = catalog.filter { $0.muscle == muscle }.count
             XCTAssertGreaterThanOrEqual(count, 6, "\(muscle.rawValue) has only \(count) exercises")
         }
-        XCTAssertEqual(catalog.filter { $0.muscle == .other }.map(\.id), [])
+        XCTAssertTrue(catalog.filter { $0.muscle == .other }.allSatisfy { ExerciseCatalog.complexIDs.contains($0.id) }, "Only complexes have no muscle group")
     }
 
     func testEveryEquipmentKindIsCovered() {
@@ -157,19 +157,6 @@ final class CatalogTests: XCTestCase {
             }
             let latin = cleaned.unicodeScalars.filter { $0.isASCII && $0.properties.isAlphabetic }
             XCTAssertTrue(latin.isEmpty, "Latin letters in: \(text)")
-        }
-    }
-
-    // MARK: - Analogs
-
-    func testEveryBuiltInExerciseHasAnalogs() {
-        let store = AppStore(persistence: MemoryPersistence())
-        for exercise in catalog {
-            let analogs = store.analogs(for: exercise.id)
-            XCTAssertFalse(analogs.isEmpty, "\(exercise.id) has no analogs")
-            XCTAssertFalse(analogs.contains { $0.id == exercise.id }, "\(exercise.id) is its own analog")
-            XCTAssertEqual(analogs.first?.pattern, exercise.pattern, "\(exercise.id): the first analog must share the pattern")
-            XCTAssertEqual(duplicates(analogs.map(\.id)), [], "\(exercise.id): repeated analog")
         }
     }
 

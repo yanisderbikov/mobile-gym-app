@@ -29,7 +29,7 @@ struct GYMWatch: App {
                                         ForEach(Array(plan.exercises.enumerated()), id: \.offset) { _, id in
                                             VStack(alignment: .leading) {
                                                 Text(store.state.names[id] ?? id).font(.headline)
-                                                Text((store.state.targets[id] ?? []).map { store.state.text($0, id) }.joined(separator: " · "))
+                                                Text(Fmt.planSummary(store.state.targets[id] ?? [], store.state.style(id)))
                                                     .font(.caption2).foregroundStyle(.secondary)
                                             }
                                         }
@@ -74,8 +74,7 @@ struct GYMWatch: App {
             .onChange(of: phase) { _, phase in
                 guard phase == .active else { return store.commitDraft() }
                 store.refresh()
-                // Another workout app may have ended our measurement.
-                if store.state.active != nil { Task { await pulse.start() } }
+                if store.state.active != nil, !pulse.isTakenOver { Task { await pulse.start() } }
             }
         }
     }
@@ -98,7 +97,7 @@ private struct WorkoutScreen: View {
             let pulseText = pulse.reading(at: context.date)
             if let end = session.restEnd(seconds: rest), end > context.date,
                let next = session.currentSet, let exercise = session.currentExercise {
-                RestView(end: end, now: context.date, duration: rest, pulse: pulseText, next: store.state.text(next.spec, exercise.exerciseID)) {
+                RestView(end: end, now: context.date, duration: rest, pulse: pulseText, next: Fmt.setLine(next.spec, store.state.style(of: exercise))) {
                     store.perform(.skipRest(session.lastCompletionDate ?? context.date))
                 }
             } else if let set = sets.first(where: { $0.id == reviewing }) ?? session.currentSet ?? sets.last,
@@ -124,6 +123,10 @@ private struct WorkoutScreen: View {
     private func panel(_ exercise: SessionExercise, _ set: SessionSet, _ offset: Int, _ index: Int, _ bpm: String) -> some View {
         let history = store.state.previous[exercise.exerciseID] ?? []
         let previous = history.indices.contains(offset) ? history[offset] : nil
+        let style = store.state.style(of: exercise)
+        let isComplex = style.options.isComplex
+        var past = style
+        past.options = store.state.previousOptions?[exercise.exerciseID] ?? ExerciseOptions()
         let weight = editingWeight
         let value = Binding<Double>(
             get: { weight ? set.weight : Double(set.reps) },
@@ -136,19 +139,29 @@ private struct WorkoutScreen: View {
                 HStack(spacing: 3) {
                     Button { showFinish = true } label: {
                         Image(systemName: "flag.fill")
-                        Text("\(offset + 1)/\(exercise.sets.count)")
+                        if !isComplex { Text("\(offset + 1)/\(exercise.sets.count)") }
                     }.buttonStyle(.plain).foregroundStyle(.cyan).accessibilityLabel("Завершить тренировку")
                     Spacer()
-                    Text("♥ \(bpm)").foregroundStyle(.red)
+                    // A tap measures again after another workout app has ended our measurement.
+                    Button("♥ \(bpm)") { Task { await pulse.start() } }
+                        .buttonStyle(.plain).foregroundStyle(.red).accessibilityLabel("Пульс \(bpm)")
                 }.font(.system(size: 13, weight: .semibold)).padding(.horizontal, 8)
                 Text(store.state.names[exercise.exerciseID] ?? exercise.exerciseID)
                     .font(.system(size: 16, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.65)
                     .multilineTextAlignment(.center).frame(height: height * 0.19)
                 HStack(spacing: 4) {
-                    metric(set.weight.formatted(), store.state.isBodyweight(exercise.exerciseID) ? "доп. кг" : "кг", true)
-                    metric(String(set.reps), "повт.", false)
+                    if isComplex {
+                        Text("Комплекс").font(.system(size: 26, weight: .bold, design: .rounded)).minimumScaleFactor(0.6)
+                    } else {
+                        metric(Fmt.weight(set.weight), style.bodyweight ? "доп. кг" : "кг", true)
+                        metric(
+                            set.toFailure && set.reps == 0 ? "отказ" : String(set.reps),
+                            style.options.perSide ? style.side : set.toFailure && set.reps > 0 ? "до отказа" : style.timed ? "сек" : "повт.",
+                            false
+                        )
+                    }
                 }.frame(height: height * 0.31)
-                Text(previous.map { "Было: " + store.state.text($0, exercise.exerciseID) } ?? "Нет прошлого результата")
+                Text(isComplex ? "Без весов и подходов" : previous.map { "Было: " + Fmt.setLine($0, past) } ?? "Нет прошлого результата")
                     .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
@@ -169,7 +182,7 @@ private struct WorkoutScreen: View {
             }
             .frame(width: box.size.width, height: height)
             .focusable().focused($focused)
-            .digitalCrownRotation(value, from: weight ? 0 : 1, through: weight ? Limits.maxWeight : Double(Limits.maxReps), by: weight ? 0.5 : 1, sensitivity: .medium, isContinuous: false, isHapticFeedbackEnabled: true)
+            .digitalCrownRotation(value, from: weight || set.toFailure || isComplex ? 0 : 1, through: weight ? Limits.maxWeight : Double(Limits.maxReps), by: weight ? 0.5 : 1, sensitivity: .medium, isContinuous: false, isHapticFeedbackEnabled: true)
             .onAppear { focused = true }
         }
     }
@@ -178,7 +191,9 @@ private struct WorkoutScreen: View {
         Button {
             guard sets.indices.contains(index) else { return }
             let target = sets[index]
-            reviewing = target.isDone ? target.id : nil
+            // Back on the last set of a finished workout: the check mark offers to save again.
+            let isEnd = session.isAllDone && index == sets.count - 1
+            reviewing = target.isDone && !isEnd ? target.id : nil
             if !target.isDone { store.perform(.select(target.id)) }
         } label: {
             Image(systemName: icon).font(.headline).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -193,7 +208,7 @@ private struct WorkoutScreen: View {
         } label: {
             VStack(spacing: -2) {
                 Text(number).font(.system(size: 35, weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.45)
-                Text(unit).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(unit).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(editingWeight == weight ? Color.cyan.opacity(0.17) : .white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))

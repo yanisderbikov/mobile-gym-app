@@ -57,6 +57,37 @@ final class RememberedSetsTests: XCTestCase {
         XCTAssertEqual(env.store.planSpecs(for: Ex.squat).map(\.weight), [65, 80, 100])
     }
 
+    func testANeverDoneAnalogRemembersEverySetThatWasDone() throws {
+        let env = makeEnv()
+        let workout = env.store.createWorkout(name: "Грудь", exerciseIDs: [Ex.bench])
+        env.store.setPlan(Ex.bench, count: 5, weight: 50, reps: 10)
+        env.store.startSession(workoutID: workout.id)
+        env.store.complete(1, clock: env.clock)
+        env.store.swapSessionExercise(try XCTUnwrap(env.store.activeSession?.exercises[0].id), to: Ex.legPress)
+        for (index, weight) in [100.0, 110, 120, 130].enumerated() { try edit(env.store, 1, index, weight: weight) }
+        env.store.completeAll(clock: env.clock)
+        env.store.finishSession()
+        XCTAssertEqual(env.store.planSpecs(for: Ex.legPress).map(\.weight), [100, 110, 120, 130])
+        XCTAssertEqual(env.store.planSpecs(for: Ex.bench), specs(5, 50, 10))
+    }
+
+    func testASkippedWarmUpKeepsItsPlaceInThePlan() throws {
+        let env = makeEnv()
+        let workout = env.store.createWorkout(name: "Ноги", exerciseIDs: [Ex.squat])
+        env.store.setPlan(Ex.squat, count: 3, weight: 60, reps: 8)
+        let plan = env.store.plan(for: Ex.squat)
+        env.store.updatePlanSet(exerciseID: Ex.squat, setID: plan[1].id, weight: 80)
+        env.store.updatePlanSet(exerciseID: Ex.squat, setID: plan[2].id, weight: 100)
+        env.store.startSession(workoutID: workout.id)
+        let exercise = try XCTUnwrap(env.store.activeSession?.exercises[0])
+        env.store.removeSessionSet(exerciseID: exercise.id, setID: exercise.sets[0].id)
+        try edit(env.store, 0, 0, weight: 85)
+        env.store.complete(1, clock: env.clock)
+        env.store.swapSessionExercise(exercise.id, to: Ex.legPress)
+        env.store.finishSession()
+        XCTAssertEqual(env.store.planSpecs(for: Ex.squat).map(\.weight), [60, 85, 100])
+    }
+
     // MARK: The same exercise once more
 
     func testALightFinisherDoesNotReplaceTheMainSets() throws {

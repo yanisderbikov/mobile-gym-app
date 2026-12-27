@@ -24,7 +24,7 @@ struct WorkoutDetailView: View {
     private var shownWorkout: Workout? { liveWorkout ?? snapshot }
 
     private var isReordering: Bool {
-        editMode.isEditing && (liveWorkout?.entries.count ?? 0) > 1
+        editMode.isEditing && liveWorkout?.entries.isEmpty == false
     }
 
     var body: some View {
@@ -49,6 +49,7 @@ struct WorkoutDetailView: View {
             ExercisePickerView(mode: .add(excluded: Set(liveWorkout?.exerciseIDs ?? []))) { ids in
                 withAnimation {
                     store.addExercises(ids, toWorkout: workoutID)
+                    router.draftWorkoutID = workoutID
                 }
                 Haptics.light()
             }
@@ -68,7 +69,7 @@ struct WorkoutDetailView: View {
         .onChange(of: liveWorkout, initial: true) { _, workout in
             guard let workout else { return }
             snapshot = workout
-            if workout.entries.count < 2, editMode.isEditing {
+            if workout.entries.isEmpty, editMode.isEditing {
                 editMode = .inactive
             }
         }
@@ -160,7 +161,10 @@ struct WorkoutDetailView: View {
         let state = startState(for: workout)
         return Group {
             if rows.isEmpty {
-                emptyState
+                VStack(spacing: 0) {
+                    fullName.padding(.horizontal, Metrics.screenPadding).padding(.top, 8)
+                    emptyState
+                }
             } else {
                 exerciseList(rows)
             }
@@ -191,7 +195,7 @@ struct WorkoutDetailView: View {
                 name: store.exercise(entry.exerciseID).name,
                 planLine: WorkoutPlanLine.text(
                     specs: store.planSpecs(for: entry.exerciseID),
-                    bodyweight: store.isBodyweight(entry.exerciseID)
+                    style: store.style(for: entry.exerciseID)
                 )
             )
         }
@@ -234,6 +238,23 @@ struct WorkoutDetailView: View {
             .buttonStyle(SecondaryButtonStyle())
             .padding(.top, 4)
             .gymListRow()
+
+            // While the workout is being put together: a clear end, without wondering whether "back" loses anything.
+            if router.draftWorkoutID == workoutID, !isReordering {
+                VStack(spacing: 8) {
+                    Button("Готово") {
+                        Haptics.success()
+                        close()
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    Text("Тренировка сохранена. Нажми на упражнение, чтобы настроить вес и подходы.")
+                        .font(.footnote)
+                        .foregroundStyle(theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .gymListRow()
+            }
 
             if rows.count > 1 {
                 Text(isReordering
@@ -388,6 +409,7 @@ struct WorkoutDetailView: View {
         switch state {
         case .start:
             if store.startSession(workoutID: workoutID) {
+                router.draftWorkoutID = nil
                 Haptics.medium()
                 editMode = .inactive
                 router.openSession()

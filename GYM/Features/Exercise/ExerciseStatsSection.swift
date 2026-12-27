@@ -4,8 +4,7 @@ import SwiftUI
 /// "Статистика" block of the exercise screen: last time, best result, progress chart, recent sessions.
 struct ExerciseStatsSection: View {
     let stats: ExerciseStats
-    let isBodyweight: Bool
-    let isTimed: Bool
+    let style: ExerciseStyle
 
     @Environment(\.theme) private var theme
 
@@ -15,6 +14,13 @@ struct ExerciseStatsSection: View {
 
     /// Exercises done without any weight are tracked by reps instead of kilograms.
     private var usesReps: Bool { (stats.bestWeight ?? 0) <= 0 }
+
+    /// The words of a past workout follow how the exercise was recorded that day.
+    private func style(of point: ExerciseStatPoint) -> ExerciseStyle {
+        var style = style
+        style.options = point.options
+        return style
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -67,8 +73,8 @@ struct ExerciseStatsSection: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            if ExerciseText.isUniform(point.sets) {
-                Text(ExerciseText.planSummary(point.sets, bodyweight: isBodyweight))
+            if point.options.isComplex || ExerciseText.isUniform(point.sets) {
+                Text(ExerciseText.planSummary(point.sets, style(of: point)))
                     .font(.title3.weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(theme.textPrimary)
@@ -82,7 +88,7 @@ struct ExerciseStatsSection: View {
                                 .monospacedDigit()
                                 .foregroundStyle(theme.textTertiary)
                                 .frame(minWidth: 22, alignment: .leading)
-                            Text(Fmt.setLine(set, bodyweight: isBodyweight))
+                            Text(Fmt.setLine(set, style(of: point)))
                                 .font(.body.weight(.semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(theme.textPrimary)
@@ -99,10 +105,12 @@ struct ExerciseStatsSection: View {
 
     private var tiles: some View {
         HStack(alignment: .top, spacing: 10) {
-            if usesReps {
-                tile(value: "\(stats.bestReps ?? 0)", label: isTimed ? "Макс. секунд" : "Макс. повторений")
+            if stats.isComplexOnly {
+                // No numbers, only how often it was done.
+            } else if usesReps {
+                tile(value: (stats.bestReps ?? 0) > 0 ? "\(stats.bestReps ?? 0)" : "–", label: style.timed ? "Макс. секунд" : "Макс. повторений")
             } else {
-                tile(value: Fmt.weightLabel(stats.bestWeight ?? 0, bodyweight: isBodyweight), label: "Лучший вес")
+                tile(value: Fmt.weightLabel(stats.bestWeight ?? 0, bodyweight: style.bodyweight), label: "Лучший вес")
             }
             tile(
                 value: "\(stats.sessionsCount)",
@@ -143,7 +151,9 @@ struct ExerciseStatsSection: View {
     }
 
     private var chartPoints: [ChartPoint] {
-        stats.points.suffix(Self.chartLimit).enumerated().map { offset, point in
+        // A complex or a set to failure without a count has no value to draw.
+        let measured = stats.points.filter { !$0.options.isComplex && (!usesReps || $0.topReps > 0) }
+        return measured.suffix(Self.chartLimit).enumerated().map { offset, point in
             ChartPoint(
                 id: point.id,
                 index: offset,
@@ -154,8 +164,8 @@ struct ExerciseStatsSection: View {
     }
 
     private var chartTitle: String {
-        if usesReps { return "Макс. повторений за тренировку" }
-        return isBodyweight ? "Доп. вес за тренировку, кг" : "Лучший вес за тренировку, кг"
+        if usesReps { return style.timed ? "Макс. секунд за тренировку" : "Макс. повторений за тренировку" }
+        return style.bodyweight ? "Доп. вес за тренировку, кг" : "Лучший вес за тренировку, кг"
     }
 
     private func chartCard(_ points: [ChartPoint]) -> some View {
@@ -294,7 +304,7 @@ struct ExerciseStatsSection: View {
                 .lineLimit(1)
                 .layoutPriority(1)
             Spacer(minLength: 0)
-            Text(ExerciseText.setsDetail(point.sets, bodyweight: isBodyweight))
+            Text(ExerciseText.setsDetail(point.sets, style(of: point)))
                 .font(.subheadline)
                 .monospacedDigit()
                 .foregroundStyle(theme.textSecondary)

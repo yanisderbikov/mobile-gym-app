@@ -5,6 +5,7 @@ struct ExerciseCreateDraft: Hashable {
     var name: String
     var muscle: MuscleGroup
     var equipment: Equipment
+    var options: ExerciseOptions
 }
 
 /// Small form for a user-made exercise: name, muscle group, equipment.
@@ -20,6 +21,7 @@ struct ExerciseCreateForm: View {
     @State private var name: String
     @State private var muscle: MuscleGroup
     @State private var equipment: Equipment
+    @State private var options: ExerciseOptions
     @FocusState private var isNameFocused: Bool
 
     init(draft: ExerciseCreateDraft, blocked: Set<String>, onSubmit: @escaping (ExerciseCreateDraft) -> Void) {
@@ -28,6 +30,7 @@ struct ExerciseCreateForm: View {
         _name = State(initialValue: String(draft.name.prefix(Limits.maxNameLength)))
         _muscle = State(initialValue: draft.muscle)
         _equipment = State(initialValue: draft.equipment)
+        _options = State(initialValue: draft.options)
     }
 
     private var cleanedName: String { ExerciseText.cleanName(name) }
@@ -46,24 +49,28 @@ struct ExerciseCreateForm: View {
             VStack(alignment: .leading, spacing: 22) {
                 nameSection(existing: existing, isBlocked: isBlocked)
                 if existing == nil {
+                    recordingSection
                     ExerciseOptionPicker(
                         title: "Группа мышц",
                         options: MuscleGroup.allCases,
                         selection: $muscle,
                         label: { $0.title }
                     )
-                    VStack(alignment: .leading, spacing: 6) {
-                        ExerciseOptionPicker(
-                            title: "Оборудование",
-                            options: Equipment.allCases,
-                            selection: $equipment,
-                            label: { $0.title }
-                        )
-                        if equipment == .bodyweight {
-                            Text("Для упражнений со своим весом записывается только дополнительный вес.")
-                                .font(.footnote)
-                                .foregroundStyle(theme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                    // A complex has no weight, so it does not matter what it is done with.
+                    if !options.isComplex {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ExerciseOptionPicker(
+                                title: "Оборудование",
+                                options: Equipment.allCases,
+                                selection: $equipment,
+                                label: { $0.title }
+                            )
+                            if equipment == .bodyweight {
+                                Text("Для упражнений со своим весом записывается только дополнительный вес.")
+                                    .font(.footnote)
+                                    .foregroundStyle(theme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                 }
@@ -90,6 +97,23 @@ struct ExerciseCreateForm: View {
             // Let the push animation finish before asking for the keyboard.
             try? await Task.sleep(for: .milliseconds(450))
             isNameFocused = true
+        }
+    }
+
+    private var recordingSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("Как записывать")
+            ExerciseModePicker(isComplex: options.isComplex) { options.isComplex = $0 }
+            if options.isComplex {
+                Text("Без весов и подходов: на тренировке просто отметишь, что комплекс сделан.")
+                    .font(.footnote)
+                    .foregroundStyle(theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ExerciseChip(
+                    title: muscle.side.prefix(1).uppercased() + muscle.side.dropFirst(), isSelected: options.perSide
+                ) { options.perSide.toggle() }
+            }
         }
     }
 
@@ -127,7 +151,9 @@ struct ExerciseCreateForm: View {
                     .foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Упражнение сохранится в твоём списке. Вес и подходы запомнятся, как у остальных.")
+                Text(options.isComplex
+                     ? "Комплекс сохранится в твоём списке упражнений."
+                     : "Упражнение сохранится в твоём списке. Вес и подходы запомнятся, как у остальных.")
                     .font(.footnote)
                     .foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -138,6 +164,6 @@ struct ExerciseCreateForm: View {
     private func submit() {
         guard !cleanedName.isEmpty else { return }
         isNameFocused = false
-        onSubmit(ExerciseCreateDraft(name: cleanedName, muscle: muscle, equipment: equipment))
+        onSubmit(ExerciseCreateDraft(name: cleanedName, muscle: muscle, equipment: equipment, options: options))
     }
 }

@@ -60,15 +60,13 @@ struct WorkoutExerciseCard: View {
 enum WorkoutPlanLine {
     /// "30 кг × 10 · 3 подхода"; while no weight was entered yet for a weighted exercise —
     /// a gentle "Укажи вес · 3 подхода по 10".
-    static func text(specs: [SetSpec], bodyweight: Bool) -> String {
-        let needsWeight = !bodyweight && !specs.isEmpty && specs.allSatisfy { $0.weight <= 0 }
-        guard needsWeight else {
-            return Fmt.planSummary(specs, bodyweight: bodyweight)
-        }
+    static func text(specs: [SetSpec], style: ExerciseStyle) -> String {
+        if style.options.isComplex { return "Без весов и подходов" }
+        let needsWeight = !style.bodyweight && !specs.isEmpty && specs.allSatisfy { $0.weight <= 0 }
+        guard needsWeight else { return Fmt.planSummary(specs, style) }
         let sets = Fmt.sets(specs.count)
-        if let first = specs.first, specs.allSatisfy({ $0.reps == first.reps }) {
-            return "Укажи вес · \(sets) по \(first.reps)"
-        }
-        return "Укажи вес · \(sets)"
+        guard let first = specs.first, specs.allSatisfy({ $0 == first }) else { return "Укажи вес · \(sets)" }
+        let side = style.options.perSide ? " \(style.side)" : ""
+        return "Укажи вес · \(sets) \(first.toFailure ? "до отказа" : "по \(first.reps)")\(side)"
     }
 }

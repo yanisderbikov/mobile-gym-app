@@ -1,0 +1,71 @@
+# Отправка сборки на проверку Apple. Запускает GitHub Actions: .github/workflows
+default_platform(:ios)
+
+APP_ID = "com.derbikov.gym"
+
+def connect
+  app_store_connect_api_key(
+    key_id: ENV.fetch("KEY_ID"),
+    issuer_id: ENV.fetch("ISSUER_ID"),
+    key_content: ENV.fetch("PRIVATE_KEY")
+  )
+  app = Spaceship::ConnectAPI::App.find(APP_ID)
+  UI.user_error!("В App Store Connect нет приложения #{APP_ID}") unless app
+  app
+end
+
+platform :ios do
+  desc "Отправить сборку на проверку; после одобрения она сама выйдет в App Store"
+  lane :submit do
+    version = ENV.fetch("VERSION")
+    build_number = ENV.fetch("BUILD_NUMBER")
+    ios = Spaceship::ConnectAPI::Platform::IOS
+
+    app = connect
+
+    # Первую версию отправляют вручную: для неё нужны снимки экрана и описание.
+    unless app.get_live_app_store_version(platform: ios)
+      UI.important("В App Store ещё нет ни одной версии. Сборка #{version} (#{build_number}) загружена, первую версию отправьте на проверку вручную.")
+      next
+    end
+
+    build = FastlaneCore::BuildWatcher.wait_for_build_processing_to_be_complete(
+      app_id: app.id,
+      platform: ios,
+      app_version: version,
+      build_version: build_number,
+      poll_interval: 30,
+      timeout_duration: 60 * 60,
+      return_spaceship_testflight_build: false
+    )
+    UI.user_error!("Apple не приняла сборку: #{build.processing_state}") unless build.processing_state == "VALID"
+
+    # Прошлая версия ещё на проверке — снимаем её, на проверку пойдёт новая.
+    # Встроенный reject_if_possible не подходит: он срабатывает уже после смены номера версии.
+    in_review = app.get_in_progress_review_submissions(platform: ios).select(&:includes_app_store_version?)
+    unless in_review.empty?
+      in_review.each(&:cancel_submission)
+      cancelled = 40.times.any? do
+        sleep(15)
+        state = app.get_edit_app_store_version(platform: ios)&.app_version_state
+        app.get_in_progress_review_submissions(platform: ios).none?(&:includes_app_store_version?) &&
+          !state.nil? && state != "WAITING_FOR_REVIEW"
+      end
+      UI.user_error!("Не удалось снять прошлую версию с проверки") unless cancelled
+    end
+
+    upload_to_app_store(
+      app_identifier: APP_ID,
+      app_version: version,
+      build_number: build_number,
+      release_notes: { "default" => File.read("whats_new.txt") },
+      submit_for_review: true,
+      automatic_release: true,
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      # При замечаниях precheck fastlane пропускает отправку, но завершается успешно
+      run_precheck_before_submit: false,
+      force: true
+    )
+  end
+end

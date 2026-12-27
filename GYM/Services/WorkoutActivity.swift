@@ -17,7 +17,7 @@ struct WorkoutActivity: ActivityAttributes {
 /// The running workout for the home screen widget. The widget runs in its own process and does not see
 /// the Live Activities of the app, so the app leaves the state in the shared container.
 enum SharedWorkout {
-    private static let defaults = UserDefaults(suiteName: "group.com.yanisderbikov.GYM")
+    private static let defaults = UserDefaults(suiteName: "group.com.derbikov.gym")
 
     static var state: WorkoutActivity.ContentState? {
         get { defaults?.data(forKey: "workout").flatMap { try? JSONDecoder().decode(WorkoutActivity.ContentState.self, from: $0) } }

@@ -7,6 +7,15 @@ enum SessionText {
         "\(done) из \(total) \(Fmt.plural(total, "подхода", "подходов", "подходов"))"
     }
 
+    /// How much of the workout is done. A workout of complexes only has no sets to count.
+    static func progress(_ session: WorkoutSession) -> String {
+        guard !session.exercises.isEmpty, session.exercises.allSatisfy(\.options.isComplex) else {
+            return setsOutOf(session.doneSets, session.totalSets)
+        }
+        let total = session.totalSets
+        return "\(session.doneSets) из \(total) \(Fmt.plural(total, "комплекса", "комплексов", "комплексов"))"
+    }
+
     /// "вчера в 19:55".
     static func moment(_ date: Date) -> String {
         "\(Fmt.relativeDay(date).lowercased()) в \(date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ru_RU"))))"
@@ -14,8 +23,8 @@ enum SessionText {
 
     /// Values of the sets of one exercise without the set count:
     /// "30 кг × 10", "30–40 кг", "Свой вес × 8–12".
-    static func setValues(_ sets: [SetSpec], bodyweight: Bool) -> String {
-        let summary = Fmt.planSummary(sets, bodyweight: bodyweight)
+    static func setValues(_ sets: [SetSpec], _ style: ExerciseStyle) -> String {
+        let summary = Fmt.planSummary(sets, style)
         let countSuffix = " · \(Fmt.sets(sets.count))"
         guard summary.hasSuffix(countSuffix) else { return summary }
         return String(summary.dropLast(countSuffix.count))

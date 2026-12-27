@@ -12,6 +12,8 @@ struct ProgressOverview {
         let duration: TimeInterval
         let doneSets: Int
         let volumeKg: Double
+        /// Only complexes were done: there are no sets and weights to show.
+        let isComplexOnly: Bool
     }
 
     struct Month: Identifiable {
@@ -58,7 +60,8 @@ struct ProgressOverview {
                 date: date,
                 duration: summary.duration,
                 doneSets: summary.doneSets,
-                volumeKg: summary.volumeKg
+                volumeKg: summary.volumeKg,
+                isComplexOnly: summary.isComplexOnly
             )
 
             totalVolumeKg += summary.volumeKg

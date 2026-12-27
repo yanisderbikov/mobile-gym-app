@@ -1,7 +1,7 @@
 import XCTest
 @testable import GymCore
 
-/// The user's own exercises, analogs for the swap button and the "recent" list.
+/// The user's own exercises and the "recent" list.
 final class StoreExerciseTests: XCTestCase {
     // MARK: - Lookup
 
@@ -208,7 +208,7 @@ final class StoreExerciseTests: XCTestCase {
         XCTAssertEqual(env.store.history.first?.exerciseIDs, [Ex.bench, own.id])
         XCTAssertEqual(env.store.stats(for: own.id).sessionsCount, 1)
         XCTAssertEqual(env.store.plan(for: own.id), plan)
-        XCTAssertFalse(env.store.analogs(for: Ex.bench).contains { $0.id == own.id })
+        XCTAssertFalse(env.store.replacements(for: Ex.bench).all.contains { $0.id == own.id })
 
         let reloaded = env.reloaded()
         XCTAssertEqual(reloaded.exercise(own.id).name, "Жим в хаммере")
@@ -263,47 +263,11 @@ final class StoreExerciseTests: XCTestCase {
         XCTAssertEqual(env.reloaded().exercise(own.id), revived)
     }
 
-    // MARK: - Analogs
-
-    func testAnalogsAreSamePatternFirstThenSameMuscle() {
-        let env = makeEnv()
-        env.store.createCustomExercise(name: "Гакк-присед у стены", muscle: .legs, equipment: .other)
-
-        for id in [Ex.squat, Ex.legPress, Ex.rdl, Ex.bench, Ex.latPulldown, Ex.pullUp] {
-            let source = env.store.exercise(id)
-            let analogs = env.store.analogs(for: id)
-            let others = env.store.allExercises.filter { $0.id != id }
-            let samePattern = others.filter { $0.pattern == source.pattern }
-            let sameMuscleOnly = others.filter { $0.muscle == source.muscle && $0.pattern != source.pattern }
-
-            XCTAssertEqual(analogs, samePattern + sameMuscleOnly, id)
-            XCTAssertFalse(analogs.contains { $0.id == id }, "\(id) is not its own analog")
-            XCTAssertEqual(Set(analogs.map(\.id)).count, analogs.count, "\(id): repeated analog")
-        }
-    }
-
-    func testKnownAnalogs() {
-        let env = makeEnv()
-
-        let forSquat = env.store.analogs(for: Ex.squat).map(\.id)
-        let legPress = forSquat.firstIndex(of: Ex.legPress)
-        let rdl = forSquat.firstIndex(of: Ex.rdl)
-        XCTAssertNotNil(legPress, "Leg press replaces the squat (same movement)")
-        XCTAssertNotNil(rdl, "Romanian deadlift is at least a same-muscle option")
-        if let legPress, let rdl {
-            XCTAssertLessThan(legPress, rdl, "Same movement pattern comes before same muscle")
-        }
-        XCTAssertFalse(forSquat.contains(Ex.bench))
-
-        XCTAssertTrue(env.store.analogs(for: Ex.pullUp).contains { $0.id == Ex.latPulldown })
-        XCTAssertTrue(env.store.analogs(for: Ex.latPulldown).contains { $0.id == Ex.pullUp })
-    }
-
     func testCustomExercisesAreOfferedAfterSamePatternAnalogs() throws {
         let env = makeEnv()
         let own = try XCTUnwrap(env.store.createCustomExercise(name: "Гакк-присед у стены", muscle: .legs, equipment: .other))
 
-        let analogs = env.store.analogs(for: Ex.squat)
+        let analogs = env.store.replacements(for: Ex.squat).all
         let squatPattern = env.store.exercise(Ex.squat).pattern
         let ownIndex = try XCTUnwrap(analogs.firstIndex(of: own))
         let lastSamePattern = analogs.lastIndex { $0.pattern == squatPattern }
@@ -320,7 +284,7 @@ final class StoreExerciseTests: XCTestCase {
         let twin = try XCTUnwrap(env.store.createCustomExercise(name: "Присед в смите", muscle: .legs, equipment: .machine))
         let chest = try XCTUnwrap(env.store.createCustomExercise(name: "Жим в хаммере", muscle: .chest, equipment: .machine))
 
-        let analogs = env.store.analogs(for: own.id)
+        let analogs = env.store.replacements(for: own.id).all
 
         XCTAssertFalse(analogs.isEmpty)
         XCTAssertTrue(analogs.allSatisfy { $0.muscle == .legs }, "No pattern: only the muscle group counts")
@@ -334,11 +298,11 @@ final class StoreExerciseTests: XCTestCase {
     func testArchivedExercisesAreNotOfferedAsAnalogs() throws {
         let env = makeEnv()
         let own = try XCTUnwrap(env.store.createCustomExercise(name: "Гакк-присед у стены", muscle: .legs, equipment: .other))
-        XCTAssertTrue(env.store.analogs(for: Ex.squat).contains(own))
+        XCTAssertTrue(env.store.replacements(for: Ex.squat).all.contains(own))
 
         env.store.archiveCustomExercise(own.id)
 
-        XCTAssertFalse(env.store.analogs(for: Ex.squat).contains { $0.id == own.id })
+        XCTAssertFalse(env.store.replacements(for: Ex.squat).all.contains { $0.id == own.id })
     }
 
     // MARK: - Recent exercises

@@ -128,14 +128,20 @@ private struct HistorySessionContent: View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 ProgressStatTile(value: Fmt.durationWords(summary.duration), caption: "Время")
-                ProgressStatTile(value: "\(summary.doneSets) из \(summary.totalSets)", caption: "Подходы")
+                if summary.isComplexOnly {
+                    ProgressStatTile(value: "\(summary.exercisesDone)", caption: "Комплексы")
+                } else {
+                    ProgressStatTile(value: "\(summary.doneSets) из \(summary.totalSets)", caption: "Подходы")
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                ProgressStatTile(value: "\(summary.totalReps)", caption: "Повторения")
-                ProgressStatTile(value: Fmt.volume(summary.volumeKg), caption: "Поднято")
+            if !summary.isComplexOnly {
+                HStack(spacing: 10) {
+                    ProgressStatTile(value: "\(summary.totalReps)", caption: "Повторения")
+                    ProgressStatTile(value: Fmt.volume(summary.volumeKg), caption: "Поднято")
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -285,6 +291,12 @@ private struct HistorySessionExerciseCard: View {
                                 .foregroundStyle(theme.textSecondary)
                                 .multilineTextAlignment(.leading)
                         }
+                        // Said once for the exercise: repeated in every row it would push the check marks down.
+                        if exercise.options.perSide {
+                            Text("Повторы \(definition.muscle.side)")
+                                .font(.caption)
+                                .foregroundStyle(theme.textSecondary)
+                        }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -301,7 +313,11 @@ private struct HistorySessionExerciseCard: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(exercise.sets.enumerated()), id: \.element.id) { index, set in
-                    HistorySessionSetRow(number: index + 1, set: set, bodyweight: definition.isBodyweight)
+                    HistorySessionSetRow(
+                        number: index + 1,
+                        set: set,
+                        style: definition.style(ExerciseOptions(isComplex: exercise.options.isComplex))
+                    )
                 }
             }
         }
@@ -314,15 +330,16 @@ private struct HistorySessionSetRow: View {
     @Environment(\.theme) private var theme
     let number: Int
     let set: SessionSet
-    let bodyweight: Bool
+    let style: ExerciseStyle
 
     var body: some View {
-        let line = Fmt.setLine(set.spec, bodyweight: bodyweight)
+        let line = Fmt.setLine(set.spec, style)
 
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 index
                 value(line)
+                    .lineLimit(1)
                     .fixedSize()
                 Spacer(minLength: 0)
                 status
@@ -332,7 +349,8 @@ private struct HistorySessionSetRow: View {
                 index
                 VStack(alignment: .leading, spacing: 2) {
                     value(line)
-                        .minimumScaleFactor(0.75)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     status
                 }
                 Spacer(minLength: 0)
@@ -340,16 +358,19 @@ private struct HistorySessionSetRow: View {
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Подход \(number): \(line), \(set.isDone ? "выполнен" : "не выполнен")")
+        .accessibilityLabel("\(style.options.isComplex ? "" : "Подход \(number): ")\(line), \(set.isDone ? "выполнен" : "не выполнен")")
     }
 
+    @ViewBuilder
     private var index: some View {
-        Text("\(number)")
-            .font(.subheadline.weight(.semibold))
-            .monospacedDigit()
-            .foregroundStyle(theme.textSecondary)
-            .lineLimit(1)
-            .frame(minWidth: 24, alignment: .leading)
+        if !style.options.isComplex {
+            Text("\(number)")
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(theme.textSecondary)
+                .lineLimit(1)
+                .frame(minWidth: 24, alignment: .leading)
+        }
     }
 
     private func value(_ line: String) -> some View {
@@ -357,7 +378,6 @@ private struct HistorySessionSetRow: View {
             .font(.body.weight(set.isDone ? .semibold : .regular))
             .monospacedDigit()
             .foregroundStyle(set.isDone ? theme.textPrimary : theme.textSecondary)
-            .lineLimit(1)
     }
 
     @ViewBuilder

@@ -77,6 +77,9 @@ struct HomeView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { today = Calendar.current.startOfDay(for: Date()) }
         }
+        .onChange(of: router.workoutsPath) { _, path in
+            if path.isEmpty { router.draftWorkoutID = nil }
+        }
         .onChange(of: store.workouts.count) { _, count in
             if count < 2, editMode.isEditing {
                 editMode = .inactive
@@ -248,6 +251,7 @@ struct HomeView: View {
     private func create(from preset: WorkoutPreset) {
         let workout = store.createWorkout(name: preset.name, exerciseIDs: preset.homeExerciseIDs)
         Haptics.success()
+        router.draftWorkoutID = workout.id
         push(.workout(workout.id))
     }
 

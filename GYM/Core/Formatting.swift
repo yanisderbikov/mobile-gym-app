@@ -73,30 +73,54 @@ enum Fmt {
         return "\(Fmt.weight(weight)) кг"
     }
 
-    /// "30 кг × 10", "Свой вес × 12", "+10 кг × 8".
+    /// Repetitions of one set: "10", "60 с", "до отказа", "14 (до отказа)".
+    static func repsLabel(_ spec: SetSpec, timed: Bool = false) -> String {
+        let count = timed ? "\(spec.reps) с" : "\(spec.reps)"
+        guard spec.toFailure else { return count }
+        return spec.reps > 0 ? "\(count) (до отказа)" : "до отказа"
+    }
+
+    /// "30 кг × 10", "Свой вес × 12", "+10 кг × до отказа", "12 кг × 10 на каждую ногу", "Комплекс".
+    static func setLine(_ spec: SetSpec, _ style: ExerciseStyle) -> String {
+        if style.options.isComplex { return "Комплекс" }
+        let line = "\(weightLabel(spec.weight, bodyweight: style.bodyweight)) × \(repsLabel(spec, timed: style.timed))"
+        return style.options.perSide ? "\(line) \(style.side)" : line
+    }
+
     static func setLine(_ spec: SetSpec, bodyweight: Bool) -> String {
-        "\(weightLabel(spec.weight, bodyweight: bodyweight)) × \(spec.reps)"
+        setLine(spec, ExerciseStyle(bodyweight: bodyweight))
     }
 
     /// One-line summary of an exercise plan for list rows:
-    /// "30 кг × 10 · 3 подхода", or "30–40 кг · 3 подхода" when the sets differ.
-    static func planSummary(_ sets: [SetSpec], bodyweight: Bool) -> String {
+    /// "30 кг × 10 · 3 подхода", "30 кг × 10, до отказа · 3 подхода", or "30–40 кг · 3 подхода" when the weights differ.
+    static func planSummary(_ sets: [SetSpec], _ style: ExerciseStyle) -> String {
+        if style.options.isComplex { return "Комплекс" }
         guard let first = sets.first else { return "Нет подходов" }
         let count = Fmt.sets(sets.count)
         if sets.allSatisfy({ $0 == first }) {
-            return "\(setLine(first, bodyweight: bodyweight)) · \(count)"
+            return "\(setLine(first, style)) · \(count)"
         }
         let weights = sets.map(\.weight)
         let low = weights.min() ?? 0
         let high = weights.max() ?? 0
         if low == high {
-            let reps = sets.map(\.reps)
-            return "\(weightLabel(low, bodyweight: bodyweight)) × \(reps.min() ?? 0)–\(reps.max() ?? 0) · \(count)"
+            let known = sets.map(\.reps).filter { $0 > 0 }
+            var parts: [String] = []
+            if let least = known.min(), let most = known.max() {
+                parts.append((least == most ? "\(least)" : "\(least)–\(most)") + (style.timed ? " с" : ""))
+            }
+            if sets.contains(where: \.toFailure) { parts.append("до отказа") }
+            let side = style.options.perSide ? " \(style.side)" : ""
+            return "\(weightLabel(low, bodyweight: style.bodyweight)) × \(parts.joined(separator: ", "))\(side) · \(count)"
         }
-        if bodyweight {
+        if style.bodyweight {
             return "до +\(weight(high)) кг · \(count)"
         }
         return "\(weight(low))–\(weight(high)) кг · \(count)"
+    }
+
+    static func planSummary(_ sets: [SetSpec], bodyweight: Bool) -> String {
+        planSummary(sets, ExerciseStyle(bodyweight: bodyweight))
     }
 
     // MARK: Time

@@ -110,7 +110,7 @@ final class WatchSyncTests: XCTestCase {
         let env = makeEnv()
         let (started, session) = startedOnWatch(env, sets: specs(3, 60, 10))
         var queue = started
-        queue.append(.edit(session.exercises[0].sets[0].id, weight: 70, reps: nil), sessionID: session.id)
+        queue.append(.edit(session.exercises[0].sets[0].id, weight: 70, reps: nil, follows: true), sessionID: session.id)
         env.store.receive(queue)
         XCTAssertEqual(env.store.activeSession?.specs(at: 0), specs(3, 70, 10))
     }
@@ -156,9 +156,73 @@ final class WatchSyncTests: XCTestCase {
     }
 
     func testBodyweightSetsAreNotShownAsZeroKilograms() {
+        // A snapshot of an older phone app: only the list of bodyweight exercises, no styles.
         let snapshot = WatchSnapshot(bodyweight: [Ex.pullUp])
-        XCTAssertEqual(snapshot.text(spec(0, 12), Ex.pullUp), "Свой вес × 12")
-        XCTAssertEqual(snapshot.text(spec(10, 8), Ex.pullUp), "+10 кг × 8")
-        XCTAssertEqual(snapshot.text(spec(60, 8), Ex.squat), "60 кг × 8")
+        XCTAssertEqual(Fmt.setLine(spec(0, 12), snapshot.style(Ex.pullUp)), "Свой вес × 12")
+        XCTAssertEqual(Fmt.setLine(spec(10, 8), snapshot.style(Ex.pullUp)), "+10 кг × 8")
+        XCTAssertEqual(Fmt.setLine(spec(60, 8), snapshot.style(Ex.squat)), "60 кг × 8")
+    }
+
+    func testCrownStepsOfAnOlderWatchAppDoNotFlattenAPyramid() throws {
+        let env = makeEnv()
+        let (started, session) = startedOnWatch(env, sets: [spec(60, 8), spec(62.5, 8), spec(65, 8)])
+        var queue = started
+        for step in 1...40 {
+            queue.append(.edit(session.exercises[0].sets[0].id, weight: 60 + Double(step) * 0.25, reps: nil), sessionID: session.id)
+        }
+        env.store.receive(queue)
+        XCTAssertEqual(env.store.activeSession?.specs(at: 0).map(\.weight), [70, 62.5, 65])
+    }
+
+    func testAnEditOfAnOlderWatchAppCanStillBeRead() throws {
+        let data = try JSONEncoder().encode(WatchAction.edit(UUID(), weight: 60, reps: nil))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("follows"), "A missing mark is how old commands look")
+        guard case .edit(_, let weight, _, let follows) = try JSONDecoder().decode(WatchAction.self, from: data) else { return XCTFail() }
+        XCTAssertEqual(weight, 60)
+        XCTAssertNil(follows)
+    }
+
+    func testNothingIsConfirmedDuringOnboarding() throws {
+        let env = makeEnv()
+        let (started, session) = startedOnWatch(env, sets: specs(1, 60, 10))
+        var queue = started
+        queue.append(.mark(session.exercises[0].sets[0].id, done: true, date: Date()), sessionID: session.id)
+        queue.append(.finish(Date()), sessionID: session.id)
+        let fresh = makeEnv(onboarded: false)
+        fresh.store.receive(queue)
+        XCTAssertTrue(fresh.store.savedReceipts.isEmpty)
+        fresh.store.completeOnboarding(UserProfile(gender: .male))
+        fresh.store.receive(queue)
+        XCTAssertEqual(fresh.store.history.map(\.id), [session.id])
+    }
+
+    func testTheWatchKeepsItsWorkoutUntilThePhoneHasSavedIt() throws {
+        let env = makeEnv()
+        let (started, session) = startedOnWatch(env, sets: specs(1, 60, 10))
+        var queue = started
+        queue.append(.mark(session.exercises[0].sets[0].id, done: true, date: Date()), sessionID: session.id)
+        queue.append(.finish(Date()), sessionID: session.id)
+        env.persistence.failsToSave = true
+        env.store.receive(queue)
+        XCTAssertNil(env.store.savedReceipts[queue.source], "Not on disk: the watch must not delete it")
+        // The app is closed, the disk has room again, the watch delivers the same queue once more.
+        env.persistence.failsToSave = false
+        let relaunched = env.reloaded()
+        relaunched.receive(queue)
+        XCTAssertEqual(relaunched.history.map(\.id), [session.id])
+        XCTAssertEqual(relaunched.savedReceipts[queue.source], 3)
+    }
+
+    func testAGapInTheNumbersDoesNotBlockTheWatch() throws {
+        let env = makeEnv()
+        let (first, session) = startedOnWatch(env, sets: specs(2, 60, 10))
+        env.store.receive(first)
+        var later = first
+        later.pending = [WatchCommand(
+            sequence: 4, sessionID: session.id, action: .mark(session.exercises[0].sets[0].id, done: true, date: Date())
+        )]
+        env.store.receive(later)
+        XCTAssertEqual(env.store.activeSession?.doneSets, 1)
+        XCTAssertEqual(env.store.watchReceipts[first.source], 4)
     }
 }

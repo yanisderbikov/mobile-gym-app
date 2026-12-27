@@ -80,7 +80,7 @@ struct SessionExerciseList: View {
         let card = SessionExerciseCard(
             name: definition.name,
             exercise: exercise,
-            bodyweight: definition.isBodyweight,
+            style: store.style(of: exercise),
             progress: session.progress(of: exercise.id)
         )
         return Button {
@@ -133,17 +133,18 @@ struct SessionExerciseList: View {
 private struct SessionExerciseCard: View {
     let name: String
     let exercise: SessionExercise
-    let bodyweight: Bool
+    let style: ExerciseStyle
     let progress: ExerciseProgress
 
     @Environment(\.theme) private var theme
 
     private var values: String {
-        SessionText.setValues(exercise.sets.map(\.spec), bodyweight: bodyweight)
+        SessionText.setValues(exercise.sets.map(\.spec), style)
     }
 
     private var detail: String {
         guard !exercise.sets.isEmpty else { return "Нет подходов" }
+        if style.options.isComplex { return "Без весов и подходов" }
         return "\(exercise.doneCount) из \(exercise.sets.count) · \(values)"
     }
 
@@ -169,8 +170,9 @@ private struct SessionExerciseCard: View {
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(theme.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -185,7 +187,8 @@ private struct SessionExerciseCard: View {
 
     /// VoiceOver: "В процессе. 2 из 3 подходов, 30 кг × 10".
     var spokenStatus: String {
-        "\(statusText). \(SessionText.setsOutOf(exercise.doneCount, exercise.sets.count)), \(values)"
+        guard !style.options.isComplex else { return "\(statusText). \(values)" }
+        return "\(statusText). \(SessionText.setsOutOf(exercise.doneCount, exercise.sets.count)), \(values)"
     }
 
     @ViewBuilder

@@ -3,6 +3,8 @@ import Foundation
 /// Everything except finished sessions. Small, rewritten on every change.
 struct PersistedState: Codable, Equatable {
     var watchReceipts: [UUID: Int] = [:]
+    /// How exercises are recorded, where the user changed the default.
+    var exerciseOptions: [String: ExerciseOptions] = [:]
     var schemaVersion: Int
     var profile: UserProfile?
     var customExercises: [ExerciseDef]
@@ -31,6 +33,7 @@ struct PersistedState: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         watchReceipts = try c.decodeIfPresent([UUID: Int].self, forKey: .watchReceipts) ?? [:]
+        exerciseOptions = try c.decodeIfPresent([String: ExerciseOptions].self, forKey: .exerciseOptions) ?? [:]
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         profile = try c.decodeIfPresent(UserProfile.self, forKey: .profile)
         customExercises = try c.decodeIfPresent([ExerciseDef].self, forKey: .customExercises) ?? []
