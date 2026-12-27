@@ -57,12 +57,7 @@ struct HomeResumeCard: View {
     let session: WorkoutSession
     let action: () -> Void
 
-    private var progressText: String {
-        let total = session.totalSets
-        // Genitive after "из": "из 1 подхода", "из 3 подходов", "из 21 подхода".
-        let word = Fmt.plural(total, "подхода", "подходов", "подходов")
-        return "\(session.doneSets) из \(total) \(word)"
-    }
+    private var progressText: String { SessionText.progress(session) }
 
     var body: some View {
         Button(action: action) {

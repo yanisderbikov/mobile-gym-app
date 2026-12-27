@@ -8,11 +8,29 @@ import Foundation
 ///   and every pattern is used by at least two exercises so a swap is always possible.
 /// - `hint` is always three short cues: setup, movement, the most common mistake.
 enum ExerciseCatalog {
-    static let builtIn: [ExerciseDef] = [chest, back, shoulders, biceps, triceps, legs, glutes, core].flatMap { $0 }
+    static let builtIn: [ExerciseDef] = [chest, back, shoulders, biceps, triceps, legs, glutes, core, complexes].flatMap { $0 }
 
     static let byID: [String: ExerciseDef] = Dictionary(builtIn.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
     static let timedIDs: Set<String> = ["plank", "side-plank"]
+
+    /// Done with one leg, arm or side at a time: the reps are meant for each of them.
+    static let perSideIDs: Set<String> = [
+        "dumbbell-row", "kettlebell-press", "cable-lateral-raise", "dumbbell-kickback",
+        "dumbbell-lunge", "barbell-lunge", "bulgarian-split-squat", "step-up",
+        "single-leg-extension", "cable-hip-adduction", "cable-hip-abduction",
+        "cable-kickback", "glute-kickback-machine", "side-plank", "cable-woodchopper",
+    ]
+    /// Where the muscle group would name the wrong limb.
+    static let sides = [
+        "hyperextension": MuscleGroup.legs.side, "deadlift": MuscleGroup.legs.side, "kettlebell-swing": MuscleGroup.back.side,
+    ]
+    static let complexIDs = Set(complexes.map(\.id))
+
+    /// How an exercise is recorded until the user changes it.
+    static func defaultOptions(for id: String) -> ExerciseOptions {
+        ExerciseOptions(perSide: perSideIDs.contains(id), isComplex: complexIDs.contains(id))
+    }
 
     // MARK: - Movement patterns
 
@@ -21,7 +39,6 @@ enum ExerciseCatalog {
         case horizontalPush = "horizontal-push"
         case inclinePush = "incline-push"
         case chestFly = "chest-fly"
-        case dip = "dip"
         // Back
         case verticalPull = "vertical-pull"
         case horizontalPull = "horizontal-pull"
@@ -54,6 +71,8 @@ enum ExerciseCatalog {
         case legRaise = "leg-raise"
         case coreStability = "core-stability"
         case coreRotation = "core-rotation"
+        /// Recorded as a whole, without weights and sets.
+        case complex = "complex"
     }
 
     private static func make(
@@ -103,7 +122,7 @@ enum ExerciseCatalog {
              "Поставь ладони чуть шире плеч, держи тело прямой линией.",
              "Опускайся грудью к полу, локти под 45° к корпусу.",
              "Не провисай в пояснице и не задирай таз."),
-        make("chest-dip", "Отжимания на брусьях", .chest, .bodyweight, .dip,
+        make("chest-dip", "Отжимания на брусьях", .chest, .bodyweight, .horizontalPush,
              "Выйди в упор на прямые руки, плечи опусти вниз.",
              "Опускайся до прямого угла в локтях, слегка наклонив корпус.",
              "Не проваливайся слишком глубоко и не раскачивайся."),
@@ -331,7 +350,7 @@ enum ExerciseCatalog {
              "Поставь ладони под грудью близко друг к другу.",
              "Опускайся, ведя локти вдоль корпуса, и выжимай себя вверх.",
              "Не провисай в пояснице и не разводи локти."),
-        make("bench-dip", "Обратные отжимания от скамьи", .triceps, .bodyweight, .dip,
+        make("bench-dip", "Обратные отжимания от скамьи", .triceps, .bodyweight, .tricepsPress,
              "Упрись ладонями в край скамьи за спиной, ноги вытяни.",
              "Опускайся, сгибая локти назад до прямого угла.",
              "Не опускайся слишком низко и не уходи тазом от скамьи."),
@@ -543,11 +562,32 @@ enum ExerciseCatalog {
              "Тянись локтем к противоположному колену, меняя стороны.",
              "Не тяни голову руками и не торопись."),
     ]
+
+    // MARK: - Комплексы
+
+    private static let complexes: [ExerciseDef] = [
+        make("abs-complex", "Комплекс на пресс", .core, .bodyweight, .complex,
+             "Включи видео или свой набор упражнений на пресс.",
+             "Делай подряд, отдыхай столько, сколько задумано.",
+             "Не тяни шею руками, поясницу держи прижатой."),
+        make("glute-complex", "Комплекс на ягодицы", .glutes, .bodyweight, .complex,
+             "Подготовь коврик и резинку, если она нужна.",
+             "Делай упражнения подряд, чувствуй работу ягодиц.",
+             "Не прогибай поясницу ради амплитуды."),
+        make("stretching", "Растяжка", .other, .bodyweight, .complex,
+             "Начинай, когда мышцы уже разогреты.",
+             "Тянись плавно, держи каждое положение 20–30 секунд.",
+             "Не тянись рывками и не терпи резкую боль."),
+    ]
 }
 
 extension ExerciseDef {
     /// Held for time: the "reps" of these exercises are seconds.
     var isTimed: Bool { ExerciseCatalog.timedIDs.contains(id) }
+
+    func style(_ options: ExerciseOptions) -> ExerciseStyle {
+        ExerciseStyle(bodyweight: isBodyweight, timed: isTimed, options: options, side: ExerciseCatalog.sides[id] ?? muscle.side)
+    }
 
     /// "12 повторений", or "60 сек" for exercises held for time.
     func countLabel(_ count: Int) -> String {

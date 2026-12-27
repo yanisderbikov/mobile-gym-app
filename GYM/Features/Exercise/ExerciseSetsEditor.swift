@@ -25,19 +25,15 @@ struct ExerciseSetRowModel: Identifiable, Hashable {
     }
 
     let id: UUID
-    let weight: Double
-    let reps: Int
+    let spec: SetSpec
     let status: Status
-
-    var spec: SetSpec { SetSpec(weight: weight, reps: reps) }
 }
 
 /// Card with every set of an exercise: number, weight box, "×", reps box and a remove button,
 /// plus "Добавить подход" under the rows.
 struct ExerciseSetsEditor: View {
     let rows: [ExerciseSetRowModel]
-    let isBodyweight: Bool
-    let isTimed: Bool
+    let style: ExerciseStyle
     var focus: FocusState<ExerciseSetField?>.Binding
     let onWeight: (UUID, Double) -> Void
     let onReps: (UUID, Int) -> Void
@@ -86,13 +82,13 @@ struct ExerciseSetsEditor: View {
         HStack(spacing: spacing) {
             Spacer(minLength: 0)
                 .frame(width: markerSize)
-            Text(isBodyweight ? "Доп. вес, кг" : "Вес")
+            Text(style.bodyweight ? "Доп. вес, кг" : "Вес")
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
             timesSign
                 .hidden()
-            Text(isTimed ? "Секунды" : "Повторы")
+            Text(style.timed ? "Секунды" : "Повторы")
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(width: repsWidth)
@@ -128,14 +124,14 @@ struct ExerciseSetsEditor: View {
                 HStack(spacing: 4) {
                     NumericField(
                         kind: .weight,
-                        value: row.weight,
+                        value: row.spec.weight,
                         focus: focus,
                         field: weightField,
                         alignment: .trailing
                     ) { newValue in
                         onWeight(row.id, newValue)
                     }
-                    .accessibilityLabel(isBodyweight ? "Дополнительный вес, подход \(number)" : "Вес, подход \(number)")
+                    .accessibilityLabel(style.bodyweight ? "Дополнительный вес, подход \(number)" : "Вес, подход \(number)")
                     Text("кг")
                         .font(.subheadline)
                         .foregroundStyle(theme.textSecondary)
@@ -147,15 +143,43 @@ struct ExerciseSetsEditor: View {
             timesSign
 
             inputBox(field: repsField, highlighted: isCurrent) {
-                NumericField(
-                    kind: .reps,
-                    value: Double(row.reps),
-                    focus: focus,
-                    field: repsField
-                ) { newValue in
-                    onReps(row.id, Int(newValue.rounded()))
+                // "отказ" takes the place of the number until one is typed.
+                let isOpen = row.spec.toFailure && row.spec.reps == 0
+                let showsWord = isOpen && focus.wrappedValue != repsField
+                ZStack {
+                    VStack(spacing: -2) {
+                        NumericField(
+                            kind: .reps,
+                            value: Double(row.spec.reps),
+                            focus: focus,
+                            field: repsField,
+                            emptyPlaceholder: "–",
+                            showsPlaceholderForZero: true
+                        ) { newValue in
+                            onReps(row.id, Int(newValue.rounded()))
+                        }
+                        if row.spec.toFailure && !isOpen {
+                            Text("отказ")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                    }
+                    .opacity(showsWord ? 0 : 1)
+                    if showsWord {
+                        Text("отказ")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(theme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .allowsHitTesting(false)
+                            // The hidden field is not reachable for VoiceOver: the word stands for it.
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { focus.wrappedValue = repsField }
+                    }
                 }
-                .accessibilityLabel("\(isTimed ? "Секунды" : "Повторы"), подход \(number)")
+                .accessibilityLabel("\(style.timed ? "Секунды" : "Повторы"), подход \(number)\(row.spec.toFailure ? ", до отказа" : "")")
             }
             .frame(width: repsWidth)
             .opacity(boxOpacity)

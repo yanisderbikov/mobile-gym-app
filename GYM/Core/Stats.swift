@@ -7,6 +7,8 @@ struct ExerciseStatPoint: Identifiable, Hashable {
     var date: Date
     /// Completed sets, in the order they were performed in the session.
     var sets: [SetSpec]
+    /// How the exercise was recorded that day.
+    var options = ExerciseOptions()
 
     var topWeight: Double { sets.map(\.weight).max() ?? 0 }
     var topReps: Int { sets.map(\.reps).max() ?? 0 }
@@ -38,6 +40,9 @@ struct ExerciseStats: Hashable {
 
     /// Most reps in a single set (useful for bodyweight exercises).
     var bestReps: Int? { points.map(\.topReps).max() }
+
+    /// Only ever recorded as a whole: there are no numbers to show, only how often it was done.
+    var isComplexOnly: Bool { !points.isEmpty && points.allSatisfy(\.options.isComplex) }
 }
 
 /// A personal record set in a session.
@@ -72,6 +77,12 @@ struct SessionSummary: Identifiable, Hashable {
     var records: [SessionRecord]
 
     var id: UUID { session.id }
+
+    /// Nothing but complexes: there are no sets, reps or weights to sum up.
+    var isComplexOnly: Bool {
+        let done = session.exercises.filter(\.isStarted)
+        return !done.isEmpty && done.allSatisfy(\.options.isComplex)
+    }
 }
 
 enum StatsEngine {
@@ -81,8 +92,11 @@ enum StatsEngine {
         for session in history {
             // An exercise can sit in a session more than once (added again, swapped back): one point per session,
             // sets in the order they were really performed, whatever the order of the cards.
-            let sets = session.exercises
-                .filter { $0.exerciseID == exerciseID }
+            let started = session.exercises.filter { $0.exerciseID == exerciseID && $0.isStarted }
+            // Done both ways on one day: the sets say more.
+            let measured = started.filter { !$0.options.isComplex }
+            let cards = measured.isEmpty ? started : measured
+            let sets = cards
                 .flatMap(\.doneSets)
                 .enumerated()
                 .sorted { a, b in
@@ -90,8 +104,10 @@ enum StatsEngine {
                     return first != second ? first < second : a.offset < b.offset
                 }
                 .map(\.element.spec)
-            guard !sets.isEmpty else { continue }
-            points.append(ExerciseStatPoint(id: session.id, date: session.finishedAt ?? session.startedAt, sets: sets))
+            guard let first = cards.first else { continue }
+            points.append(ExerciseStatPoint(
+                id: session.id, date: session.finishedAt ?? session.startedAt, sets: sets, options: first.options
+            ))
         }
         points.sort { $0.date < $1.date }
         return ExerciseStats(points: points)
@@ -117,11 +133,14 @@ enum StatsEngine {
             exercisesDone += 1
             if performed[exercise.exerciseID] == nil { order.append(exercise.exerciseID) }
             performed[exercise.exerciseID, default: []].append(contentsOf: done)
+            // Seconds of a plank are neither repetitions nor lifted weight.
+            guard !ExerciseCatalog.timedIDs.contains(exercise.exerciseID) else { continue }
             let extra = isBodyweight(exercise.exerciseID) ? (bodyWeightKg ?? 0) : 0
             for set in done {
-                // Seconds of a plank are not repetitions.
-                if !ExerciseCatalog.timedIDs.contains(exercise.exerciseID) { totalReps += set.reps }
-                volume += (set.weight + extra) * Double(set.reps)
+                // The number was meant for each side, the work was done on both.
+                let reps = exercise.options.perSide ? set.reps * 2 : set.reps
+                totalReps += reps
+                volume += (set.weight + extra) * Double(reps)
             }
         }
 
@@ -129,7 +148,8 @@ enum StatsEngine {
         var records: [SessionRecord] = []
         for exerciseID in order {
             guard let sets = performed[exerciseID] else { continue }
-            let previous = stats(for: exerciseID, in: earlier)
+            var previous = stats(for: exerciseID, in: earlier)
+            previous.points.removeAll(where: \.options.isComplex)
             guard !previous.isEmpty else { continue }
             let topWeight = sets.map(\.weight).max() ?? 0
             let previousWeight = previous.bestWeight ?? 0
@@ -138,7 +158,8 @@ enum StatsEngine {
             } else if topWeight == 0, previousWeight == 0 {
                 let topReps = sets.map(\.reps).max() ?? 0
                 let previousReps = previous.bestReps ?? 0
-                if topReps > previousReps {
+                // 0 means "to failure, not counted": nothing is known to have been beaten.
+                if previousReps > 0, topReps > previousReps {
                     records.append(SessionRecord(exerciseID: exerciseID, kind: .reps, value: Double(topReps), previous: Double(previousReps)))
                 }
             }

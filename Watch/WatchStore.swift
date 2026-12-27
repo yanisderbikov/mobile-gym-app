@@ -49,7 +49,7 @@ final class WatchStore {
         draftCommit?.cancel()
         guard let value = draft else { return }
         draft = nil
-        enqueue(.edit(value.id, weight: value.weight, reps: value.reps))
+        enqueue(.edit(value.id, weight: value.weight, reps: value.reps, follows: true))
     }
 
     func perform(_ action: WatchAction) {
@@ -82,7 +82,7 @@ final class WatchStore {
     private func project() {
         var projected = cache.queue.projected(cache.snapshot)
         if let draft, var active = projected.active {
-            WatchAction.edit(draft.id, weight: draft.weight, reps: draft.reps).apply(to: &active)
+            WatchAction.edit(draft.id, weight: draft.weight, reps: draft.reps, follows: true).apply(to: &active)
             projected.active = active
         }
         state = projected

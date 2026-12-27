@@ -11,6 +11,8 @@
 	<array>
 		<string>ru</string>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSHealthShareUsageDescription</key>
 	<string>GYM читает вес и рост из Apple Health, чтобы заполнить профиль.</string>
 	<key>NSHealthUpdateUsageDescription</key>

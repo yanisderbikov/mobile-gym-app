@@ -12,6 +12,8 @@ final class AppStore {
     private(set) var customExercises: [ExerciseDef] = []
     /// Remembered sets per exercise id.
     private(set) var plans: [String: [PlanSet]] = [:]
+    /// How exercises are recorded, where the user changed the default.
+    private(set) var exerciseOptions: [String: ExerciseOptions] = [:]
     private(set) var workouts: [Workout] = []
     var watchPulse: (sessionID: UUID, bpm: Int, date: Date)?
     private(set) var activeSession: WorkoutSession?
@@ -23,11 +25,13 @@ final class AppStore {
 
     @ObservationIgnored var onChange: (() -> Void)?
     private(set) var watchReceipts: [UUID: Int] = [:]
+    /// Receipts that are on disk. Only these are sent to the watch: it deletes what is confirmed.
+    @ObservationIgnored private(set) var savedReceipts: [UUID: Int] = [:]
     @ObservationIgnored private let persistence: Persistence
     @ObservationIgnored private let now: () -> Date
 
     /// Plan used for an exercise that was never performed or edited: 3 × 10, weight not set yet.
-    static let defaultPlanSpecs = [SetSpec](repeating: SetSpec(weight: 0, reps: 10), count: 3)
+    static let defaultPlanSpecs = SetSpec.defaultPlan
 
     private static let fallbackPlan: [PlanSet] = [
         PlanSet(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")!, weight: 0, reps: 10),
@@ -40,9 +44,11 @@ final class AppStore {
         self.now = now
         let state = persistence.loadState() ?? PersistedState()
         watchReceipts = state.watchReceipts
+        savedReceipts = state.watchReceipts
         profile = state.profile
         customExercises = state.customExercises
         plans = state.plans
+        exerciseOptions = state.exerciseOptions
         workouts = state.workouts
         activeSession = state.activeSession
         history = persistence.loadHistory()
@@ -54,7 +60,9 @@ final class AppStore {
     // MARK: - Persistence
 
     /// The last write did not reach the disk (most likely the iPhone is full). Everything is still in memory.
-    private(set) var saveFailed = false
+    var saveFailed: Bool { failedSaves > 0 }
+    /// Failed writes in a row.
+    private(set) var failedSaves = 0
     @ObservationIgnored private var isHistoryUnsaved = false
 
     /// Writes everything again after a failed save.
@@ -76,19 +84,27 @@ final class AppStore {
             activeSession: activeSession
         )
         state.watchReceipts = watchReceipts
-        reportSave(persistence.saveState(state))
+        state.exerciseOptions = exerciseOptions
+        let success = persistence.saveState(state)
+        if success { savedReceipts = watchReceipts }
+        reportSave(success)
     }
 
     private func reportSave(_ success: Bool) {
-        if saveFailed == success { saveFailed = !success }
+        if !success {
+            failedSaves += 1
+        } else if failedSaves > 0 {
+            failedSaves = 0
+        }
     }
 
     func receive(_ queue: WatchQueue) {
-        guard let first = queue.pending.first else { return }
+        // Nothing may be confirmed before there is a profile to record it for: the watch deletes what is confirmed.
+        guard isOnboarded, let first = queue.pending.first else { return }
         for command in queue.pending {
-            // The watch sends everything that was not confirmed. Without a receipt (the phone lost its data)
-            // its first command is the starting point, otherwise nothing from this watch would ever be accepted.
-            guard command.sequence == (watchReceipts[queue.source] ?? first.sequence - 1) + 1 else { continue }
+            // The watch sends everything that was not confirmed. If it starts later than expected, the phone has
+            // lost receipts: go on from there, otherwise nothing from this watch would ever be accepted again.
+            guard command.sequence == max(watchReceipts[queue.source] ?? 0, first.sequence - 1) + 1 else { continue }
             // Two independent offline starts must not overwrite each other.
             // The watch retries its queued session once the phone workout ends.
             if case .start = command.action, let current = activeSession, current.id != command.sessionID { return }
@@ -99,7 +115,7 @@ final class AppStore {
             }
             if case .start(let session) = command.action, activeSession == nil,
                session.id == command.sessionID, !session.isFinished, session.totalSets > 0,
-               isOnboarded, historySession(session.id) == nil {
+               historySession(session.id) == nil {
                 activeSession = session
             }
             if var current = activeSession, current.id == command.sessionID {
@@ -237,13 +253,59 @@ final class AppStore {
         saveState()
     }
 
-    /// Exercises that can replace `id`: same movement pattern first, then the same muscle group.
-    func analogs(for id: String) -> [ExerciseDef] {
-        let source = exercise(id)
-        let candidates = allExercises.filter { $0.id != id }
-        let samePattern = source.pattern.isEmpty ? [] : candidates.filter { $0.pattern == source.pattern }
-        let sameMuscle = candidates.filter { $0.muscle == source.muscle && !samePattern.contains($0) }
-        return samePattern + sameMuscle
+    /// A short list of what to do instead of `id`.
+    func replacements(for id: String, excluding excluded: Set<String> = []) -> Replacements {
+        Replacements.find(
+            for: exercise(id), among: allExercises, excluded: excluded, performed: Set(performedExerciseIDs())
+        )
+    }
+
+    // MARK: - How exercises are recorded
+
+    func options(for exerciseID: String) -> ExerciseOptions {
+        exerciseOptions[exerciseID] ?? ExerciseCatalog.defaultOptions(for: exerciseID)
+    }
+
+    func style(for exerciseID: String) -> ExerciseStyle {
+        exercise(exerciseID).style(options(for: exerciseID))
+    }
+
+    /// Style of an exercise as it was recorded in a workout.
+    func style(of card: SessionExercise) -> ExerciseStyle {
+        exercise(card.exerciseID).style(card.options)
+    }
+
+    /// "На каждую ногу". It is a property of the exercise, so the running workout changes too.
+    func setPerSide(_ perSide: Bool, for exerciseID: String) {
+        changeOptions(of: exerciseID) { $0.perSide = perSide }
+    }
+
+    /// "Комплекс": no weights and sets. The remembered sets are kept for the way back.
+    func setComplex(_ isComplex: Bool, for exerciseID: String) {
+        changeOptions(of: exerciseID) { $0.isComplex = isComplex }
+    }
+
+    private func changeOptions(of exerciseID: String, _ change: (inout ExerciseOptions) -> Void) {
+        let old = options(for: exerciseID)
+        var new = old
+        change(&new)
+        // Each card has options of its own: it may have been started before the remembered ones changed.
+        var session = activeSession
+        for index in session?.exercises.indices ?? 0..<0 {
+            guard var card = session?.exercises[index], card.exerciseID == exerciseID else { continue }
+            var options = card.options
+            change(&options)
+            if options.isComplex == card.options.isComplex {
+                card.options = options
+            } else if !card.isStarted {
+                card.switchMode(planSpecs(for: exerciseID), options)
+            }
+            session?.exercises[index] = card
+        }
+        guard new != old || session != activeSession else { return }
+        if new != old { exerciseOptions[exerciseID] = new }
+        activeSession = session
+        saveState()
     }
 
     /// Exercises the user performed, most recent first, without duplicates.
@@ -295,23 +357,37 @@ final class AppStore {
     }
 
     /// Edits a planned set. Following sets that had the same old value follow the change.
+    /// A typed number of reps is a goal again, so it switches "до отказа" off.
     ///
     /// The three plan editors work on a copy of `plan(for:)`: an exercise that never had a plan gets one
     /// (with the ids the editor already shows) only when the edit really changes something, so the memory
     /// and the saved state never drift apart.
-    func updatePlanSet(exerciseID: String, setID: UUID, weight: Double? = nil, reps: Int? = nil) {
+    func updatePlanSet(exerciseID: String, setID: UUID, weight: Double? = nil, reps: Int? = nil, toFailure: Bool? = nil) {
         let current = plan(for: exerciseID)
         var sets = current
         guard let index = sets.firstIndex(where: { $0.id == setID }) else { return }
-        let old = sets[index]
+        let old = current[index].spec
         let newWeight = weight.map(Limits.clampWeight)
-        let newReps = reps.map(Limits.clampReps)
-        if let newWeight { sets[index].weight = newWeight }
-        if let newReps { sets[index].reps = newReps }
-        for i in sets.indices where i > index {
-            if let newWeight, sets[i].weight == old.weight { sets[i].weight = newWeight }
-            if let newReps, sets[i].reps == old.reps { sets[i].reps = newReps }
+        for i in sets.indices where i >= index {
+            let spec = current[i].spec
+            if let newWeight, spec.weight == old.weight { sets[i].weight = newWeight }
+            guard spec.reps == old.reps, spec.toFailure == old.toFailure else { continue }
+            if let toFailure { sets[i].setToFailure(toFailure) }
+            if let reps {
+                sets[i].reps = Limits.clampReps(reps)
+                sets[i].toFailure = false
+            }
         }
+        guard sets != current else { return }
+        plans[exerciseID] = sets
+        saveState()
+    }
+
+    /// "До отказа" for every planned set.
+    func setPlanToFailure(_ toFailure: Bool, exerciseID: String) {
+        let current = plan(for: exerciseID)
+        var sets = current
+        for index in sets.indices { sets[index].setToFailure(toFailure) }
         guard sets != current else { return }
         plans[exerciseID] = sets
         saveState()
@@ -321,7 +397,8 @@ final class AppStore {
     func addPlanSet(exerciseID: String) {
         var sets = plan(for: exerciseID)
         guard sets.count < Limits.maxSetsPerExercise else { return }
-        sets.append(PlanSet(sets.last?.spec ?? .fallback))
+        let last = sets.last
+        sets.append(PlanSet(weight: last?.weight ?? 0, reps: last?.reps ?? SetSpec.fallback.reps, toFailure: last?.toFailure ?? false))
         plans[exerciseID] = sets
         saveState()
     }
@@ -460,7 +537,7 @@ final class AppStore {
     func startSession(workoutID: UUID) -> Bool {
         guard activeSession == nil, let workout = workout(workoutID), !workout.entries.isEmpty else { return false }
         let exercises = workout.entries.map { entry in
-            SessionExercise(exerciseID: entry.exerciseID, sets: planSpecs(for: entry.exerciseID).map(SessionSet.init))
+            SessionExercise.planned(entry.exerciseID, planSpecs(for: entry.exerciseID), options(for: entry.exerciseID))
         }
         activeSession = WorkoutSession(workoutID: workout.id, title: workout.name, startedAt: now(), exercises: exercises)
         activeSession?.restSeconds = workout.restDuration
@@ -496,8 +573,20 @@ final class AppStore {
         mutateSession { $0.undoLastSet() }
     }
 
-    func updateSessionSet(exerciseID: UUID, setID: UUID, weight: Double? = nil, reps: Int? = nil) {
-        mutateSession { $0.updateSet(exerciseID: exerciseID, setID: setID, weight: weight, reps: reps) }
+    func updateSessionSet(exerciseID: UUID, setID: UUID, weight: Double? = nil, reps: Int? = nil, toFailure: Bool? = nil) {
+        mutateSession { $0.updateSet(exerciseID: exerciseID, setID: setID, weight: weight, reps: reps, toFailure: toFailure) }
+    }
+
+    /// "До отказа" for every set that is still to be done, or for all when there is none left.
+    func setSessionToFailure(_ toFailure: Bool, exerciseID: UUID) {
+        mutateSession { session in
+            let sets = session.exercise(exerciseID)?.sets ?? []
+            let open = sets.filter { !$0.isDone }
+            // With everything done it is a note about what was done.
+            for set in open.isEmpty ? sets : open {
+                session.updateSet(exerciseID: exerciseID, setID: set.id, toFailure: toFailure, propagate: false)
+            }
+        }
     }
 
     func addSessionSet(exerciseID: UUID) {
@@ -511,8 +600,17 @@ final class AppStore {
     /// Swaps a session exercise for an analog. The analog comes with its own remembered sets;
     /// when it was never done before it inherits the set count and reps of the replaced exercise.
     func swapSessionExercise(_ id: UUID, to exerciseID: String) {
-        let planned = hasPlan(for: exerciseID) ? planSpecs(for: exerciseID) : []
-        mutateSession { $0.swapExercise(id, to: exerciseID, plannedSets: planned) }
+        var planned = hasPlan(for: exerciseID) ? planSpecs(for: exerciseID) : []
+        let isTimed = exercise(exerciseID).isTimed
+        if planned.isEmpty, let old = activeSession?.exercise(id), !old.options.isComplex,
+           exercise(old.exerciseID).isTimed != isTimed {
+            // Seconds of a plank say nothing about repetitions, and the other way round.
+            planned = old.sets.filter { !$0.isDone }.map {
+                SetSpec(weight: 0, reps: isTimed ? 30 : SetSpec.fallback.reps, toFailure: $0.toFailure).goal
+            }
+        }
+        let options = options(for: exerciseID)
+        mutateSession { $0.swapExercise(id, to: exerciseID, plannedSets: planned, options: options) }
     }
 
     /// "Делать сейчас": makes another unfinished exercise the current one.
@@ -527,7 +625,9 @@ final class AppStore {
             for exerciseID in exerciseIDs where present.insert(exerciseID).inserted {
                 // One more round of a finished exercise continues with today's weights, not with last week's.
                 let today = session.rememberedSets(plan: planSpecs)[exerciseID]
-                session.appendExercise(exerciseID: exerciseID, sets: today ?? planSpecs(for: exerciseID))
+                session.appendExercise(
+                    exerciseID: exerciseID, sets: today ?? planSpecs(for: exerciseID), options: options(for: exerciseID)
+                )
             }
         }
     }
@@ -565,7 +665,13 @@ final class AppStore {
     /// time, and when its workout was last performed.
     private func rememberProgress(of session: WorkoutSession) {
         for (exerciseID, sets) in session.rememberedSets(plan: planSpecs) {
-            plans[exerciseID] = sets.map(PlanSet.init)
+            let old = plans[exerciseID] ?? []
+            plans[exerciseID] = sets.enumerated().map { index, spec in
+                var set = PlanSet(spec)
+                // The number behind "до отказа" stays, for the day it is switched off.
+                if spec.toFailure, old.indices.contains(index) { set.reps = old[index].reps }
+                return set
+            }
         }
         if let workoutID = session.workoutID, let finishedAt = session.finishedAt,
            let index = workouts.firstIndex(where: { $0.id == workoutID }) {
@@ -625,6 +731,7 @@ final class AppStore {
         profile = nil
         customExercises = []
         plans = [:]
+        exerciseOptions = [:]
         workouts = []
         activeSession = nil
         history = []

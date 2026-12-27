@@ -31,11 +31,11 @@ struct SessionPanel: View {
     let session: WorkoutSession
     var focus: FocusState<SessionPanelField?>.Binding
     let isEditing: Bool
+    @Binding var isFinishDialogPresented: Bool
     let actions: SessionPanelActions
 
     @Environment(AppStore.self) private var store
     @Environment(\.theme) private var theme
-    @State private var isFinishDialogPresented = false
 
     private static let boxHeight: CGFloat = 64
     private static let repsBoxWidth: CGFloat = 72
@@ -75,15 +75,22 @@ struct SessionPanel: View {
     private func activeContent(exercise: SessionExercise, setIndex: Int) -> some View {
         let set = exercise.sets[setIndex]
         let definition = store.exercise(exercise.exerciseID)
-        let bodyweight = definition.isBodyweight
+        let style = store.style(of: exercise)
 
         return VStack(alignment: .leading, spacing: 12) {
-            if !isEditing {
-                titleBlock(name: definition.name, setNumber: setIndex + 1, setCount: exercise.sets.count)
+            if isEditing {
+                editingChips(exercise: exercise, set: set, style: style)
+            } else {
+                titleBlock(
+                    name: definition.name,
+                    position: style.options.isComplex
+                        ? "Без весов и подходов"
+                        : "Подход \(setIndex + 1) из \(exercise.sets.count)"
+                )
             }
 
             HStack(alignment: .center, spacing: 12) {
-                valueSlot(exercise: exercise, set: set, bodyweight: bodyweight)
+                valueSlot(exercise: exercise, set: set, style: style)
                 if isEditing {
                     Button("Готово", action: actions.endEditing)
                         .buttonStyle(PrimaryButtonStyle())
@@ -95,9 +102,8 @@ struct SessionPanel: View {
             }
 
             if !isEditing {
-                if !bodyweight && set.weight == 0 {
-                    // First time with this exercise: the weight is not known yet.
-                    Text("Нажми на «\(Fmt.setLine(set.spec, bodyweight: false))», чтобы указать вес")
+                if let hint = hint(set: set, style: style) {
+                    Text(hint)
                         .font(.footnote)
                         .foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -124,7 +130,33 @@ struct SessionPanel: View {
         }
     }
 
-    private func titleBlock(name: String, setNumber: Int, setCount: Int) -> some View {
+    private func hint(set: SessionSet, style: ExerciseStyle) -> String? {
+        if style.options.isComplex { return "Сделай комплекс и нажми стрелку: он запишется в историю." }
+        let value = boxText(set.spec, style).value
+        // First time with this exercise: the weight is not known yet.
+        if !style.bodyweight && set.weight == 0 { return "Нажми на «\(value)», чтобы указать вес" }
+        if set.toFailure && set.reps == 0 { return "Получившееся число можно вписать: нажми на «\(value)»" }
+        return nil
+    }
+
+    /// Switches of the current set and its exercise, on top of the inputs.
+    private func editingChips(exercise: SessionExercise, set: SessionSet, style: ExerciseStyle) -> some View {
+        HStack(spacing: 8) {
+            Chip(title: "До отказа", isSelected: set.toFailure) {
+                Haptics.light()
+                store.updateSessionSet(exerciseID: exercise.id, setID: set.id, toFailure: !set.toFailure)
+            }
+            Chip(title: style.side.prefix(1).uppercased() + style.side.dropFirst(), isSelected: style.options.perSide) {
+                Haptics.light()
+                store.setPerSide(!style.options.perSide, for: exercise.exerciseID)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: Metrics.minTap)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    private func titleBlock(name: String, position: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(theme.heading(name))
                 .font(.headline)
@@ -137,7 +169,7 @@ struct SessionPanel: View {
                 .accessibilityAddTraits(.isHeader)
 
             HStack(alignment: .center, spacing: 12) {
-                Text("Подход \(setNumber) из \(setCount)")
+                Text(position)
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(theme.textSecondary)
@@ -179,6 +211,7 @@ struct SessionPanel: View {
                         ViewThatFits(in: .horizontal) {
                             restLabel(remaining, withWord: true)
                             restLabel(remaining, withWord: false)
+                            restLabel(remaining, withWord: false, compact: true)
                         }
                     }
                     .buttonStyle(.plain)
@@ -189,20 +222,23 @@ struct SessionPanel: View {
         }
     }
 
-    private func restLabel(_ remaining: TimeInterval, withWord: Bool) -> some View {
+    private func restLabel(_ remaining: TimeInterval, withWord: Bool, compact: Bool = false) -> some View {
         HStack(spacing: 5) {
             if withWord {
                 Text("Отдых").foregroundStyle(theme.textSecondary)
-            } else {
+            } else if !compact {
                 Image(systemName: "timer").foregroundStyle(theme.textSecondary)
             }
             Text(Fmt.duration(remaining))
                 .fontWeight(.semibold)
                 .monospacedDigit()
                 .foregroundStyle(theme.textPrimary)
-            Image(systemName: "xmark")
-                .font(.caption2.bold())
-                .foregroundStyle(theme.textSecondary)
+                .fixedSize()
+            if !compact {
+                Image(systemName: "xmark")
+                    .font(.caption2.bold())
+                    .foregroundStyle(theme.textSecondary)
+            }
         }
         .font(.subheadline)
         .lineLimit(1)
@@ -220,13 +256,13 @@ struct SessionPanel: View {
 
     /// The box and the inputs share one slot. The inputs are always in the hierarchy — invisible and covered
     /// by the box until needed — so the weight field can take focus in the same instant the box is tapped.
-    private func valueSlot(exercise: SessionExercise, set: SessionSet, bodyweight: Bool) -> some View {
+    private func valueSlot(exercise: SessionExercise, set: SessionSet, style: ExerciseStyle) -> some View {
         ZStack {
-            inputs(exercise: exercise, set: set, bodyweight: bodyweight)
+            inputs(exercise: exercise, set: set, style: style)
                 .id(set.id)
                 .opacity(isEditing ? 1 : 0)
                 .accessibilityHidden(!isEditing)
-            valueBox(set: set, bodyweight: bodyweight)
+            valueBox(set: set, style: style)
                 .opacity(isEditing ? 0 : 1)
                 .allowsHitTesting(!isEditing)
                 .accessibilityHidden(isEditing)
@@ -234,21 +270,43 @@ struct SessionPanel: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func valueBox(set: SessionSet, bodyweight: Bool) -> some View {
-        let text = Fmt.setLine(set.spec, bodyweight: bodyweight)
+    /// The box says the numbers large and the words under them: "12 кг × 10" / "на каждую ногу".
+    private func boxText(_ spec: SetSpec, _ style: ExerciseStyle) -> (value: String, note: String?) {
+        if style.options.isComplex { return ("Комплекс", nil) }
+        var value = Fmt.weightLabel(spec.weight, bodyweight: style.bodyweight)
+        var notes: [String] = []
+        if spec.reps > 0 || !spec.toFailure { value += " × \(spec.reps)\(style.timed ? " с" : "")" }
+        if spec.toFailure { notes.append("до отказа") }
+        if style.options.perSide { notes.append(style.side) }
+        return (value, notes.isEmpty ? nil : notes.joined(separator: ", "))
+    }
+
+    private func valueBox(set: SessionSet, style: ExerciseStyle) -> some View {
+        let text = boxText(set.spec, style)
+        let isComplex = style.options.isComplex
         return Button(action: actions.beginEditing) {
             HStack(spacing: 6) {
-                Text(text)
-                    .font(.system(size: 30, weight: .bold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .foregroundStyle(theme.textPrimary)
-                    .contentTransition(.numericText())
-                    .frame(maxWidth: .infinity)
-                Image(systemName: "pencil")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.textTertiary)
+                VStack(spacing: 0) {
+                    Text(text.value)
+                        .font(.system(size: text.note == nil ? 30 : 26, weight: .bold))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.4)
+                        .foregroundStyle(theme.textPrimary)
+                        .contentTransition(.numericText())
+                    if let note = text.note {
+                        Text(note)
+                            .font(.system(size: 14, weight: .semibold))
+                            .minimumScaleFactor(0.6)
+                            .foregroundStyle(theme.textSecondary)
+                    }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                if !isComplex {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(theme.textTertiary)
+                }
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: Self.boxHeight)
@@ -258,12 +316,14 @@ struct SessionPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(CardButtonStyle())
-        .accessibilityLabel("Вес и повторы")
-        .accessibilityValue(text)
-        .accessibilityHint("Изменить")
+        // A complex has nothing to edit.
+        .allowsHitTesting(!isComplex)
+        .accessibilityLabel(isComplex ? "Комплекс" : "Вес и повторы")
+        .accessibilityValue(isComplex ? "Без весов и подходов" : Fmt.setLine(set.spec, style))
+        .accessibilityHint(isComplex ? "" : "Изменить")
     }
 
-    private func inputs(exercise: SessionExercise, set: SessionSet, bodyweight: Bool) -> some View {
+    private func inputs(exercise: SessionExercise, set: SessionSet, style: ExerciseStyle) -> some View {
         HStack(alignment: .center, spacing: 6) {
             inputBox(.weight) {
                 HStack(alignment: .center, spacing: 4) {
@@ -276,8 +336,8 @@ struct SessionPanel: View {
                     ) { value in
                         store.updateSessionSet(exerciseID: exercise.id, setID: set.id, weight: value)
                     }
-                    .accessibilityLabel(bodyweight ? "Дополнительный вес, килограммы" : "Вес, килограммы")
-                    Text(bodyweight ? "+кг" : "кг")
+                    .accessibilityLabel(style.bodyweight ? "Дополнительный вес, килограммы" : "Вес, килограммы")
+                    Text(style.bodyweight ? "+кг" : "кг")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(theme.textSecondary)
                         .fixedSize()
@@ -298,11 +358,13 @@ struct SessionPanel: View {
                     value: Double(set.reps),
                     focus: focus,
                     field: SessionPanelField.reps,
-                    font: .system(size: 22, weight: .bold)
+                    font: .system(size: 22, weight: .bold),
+                    emptyPlaceholder: "–",
+                    showsPlaceholderForZero: true
                 ) { value in
                     store.updateSessionSet(exerciseID: exercise.id, setID: set.id, reps: Int(value.rounded()))
                 }
-                .accessibilityLabel("Повторы")
+                .accessibilityLabel(style.timed ? "Секунды" : "Повторы")
             }
             .frame(width: Self.repsBoxWidth)
         }
@@ -345,7 +407,7 @@ struct SessionPanel: View {
         SessionFinishDialog(
             isPresented: $isFinishDialogPresented,
             doneSets: session.doneSets,
-            totalSets: session.totalSets,
+            progress: SessionText.progress(session),
             forgottenSince: session.isForgotten(at: Date()) ? session.lastCompletionDate : nil,
             onFinish: actions.finish,
             onDiscard: actions.discard,
@@ -358,7 +420,7 @@ struct SessionPanel: View {
     private var completedContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(theme.heading("Все подходы выполнены"))
+                Text(theme.heading("Всё выполнено"))
                     .font(.headline)
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(2)
@@ -421,7 +483,8 @@ struct SessionPanel: View {
 private struct SessionFinishDialog: ViewModifier {
     @Binding var isPresented: Bool
     let doneSets: Int
-    let totalSets: Int
+    /// "3 из 10 подходов".
+    let progress: String
     /// Time of the last set when the workout was left open long ago.
     let forgottenSince: Date?
     let onFinish: () -> Void
@@ -429,12 +492,12 @@ private struct SessionFinishDialog: ViewModifier {
     let onConfirmDiscard: () -> Void
 
     private var title: String {
-        doneSets == 0 ? "Ни одного подхода не выполнено" : "Закончить тренировку?"
+        doneSets == 0 ? "Пока ничего не выполнено" : "Закончить тренировку?"
     }
 
     private var message: String {
         guard doneSets > 0 else { return "Тренировка не будет записана." }
-        let done = "Выполнено \(SessionText.setsOutOf(doneSets, totalSets))."
+        let done = "Выполнено \(progress)."
         guard let forgottenSince else { return "\(done) Прогресс будет записан." }
         return "\(done) Время окончания — по последнему подходу: \(SessionText.moment(forgottenSince))."
     }

@@ -46,8 +46,9 @@ enum ExerciseText {
         }
     }
 
-    /// "Грудь · Штанга".
-    static func meta(_ exercise: ExerciseDef) -> String {
+    /// "Грудь · Штанга", "Пресс · Комплекс".
+    static func meta(_ exercise: ExerciseDef, isComplex: Bool = false) -> String {
+        if isComplex { return exercise.muscle == .other ? "Комплекс" : "\(exercise.muscle.title) · Комплекс" }
         let (muscle, equipment) = (exercise.muscle.title, exercise.equipment.title)
         return muscle == equipment ? muscle : "\(muscle) · \(equipment)"
     }
@@ -63,8 +64,8 @@ enum ExerciseText {
     }
 
     /// `Fmt.planSummary` that only wraps between its parts: "80 кг × 8" · "4 подхода".
-    static func planSummary(_ sets: [SetSpec], bodyweight: Bool) -> String {
-        Fmt.planSummary(sets, bodyweight: bodyweight)
+    static func planSummary(_ sets: [SetSpec], _ style: ExerciseStyle) -> String {
+        Fmt.planSummary(sets, style)
             .components(separatedBy: " · ")
             .map(unbreakable)
             .joined(separator: " · ")
@@ -73,18 +74,19 @@ enum ExerciseText {
     /// Compact description of performed sets:
     /// "80 кг × 8 · 4 подхода" when they are equal, "80 кг × 8, 8, 6" when only the reps differ,
     /// otherwise every set: "60 кг × 10 / 70 кг × 8".
-    static func setsDetail(_ sets: [SetSpec], bodyweight: Bool) -> String {
+    static func setsDetail(_ sets: [SetSpec], _ style: ExerciseStyle) -> String {
         guard let first = sets.first else { return "Нет подходов" }
-        if isUniform(sets) {
-            return planSummary(sets, bodyweight: bodyweight)
+        if isUniform(sets) || style.options.isComplex {
+            return planSummary(sets, style)
         }
         if sets.allSatisfy({ $0.weight == first.weight }) {
-            let head = unbreakable("\(Fmt.weightLabel(first.weight, bodyweight: bodyweight)) × \(first.reps)")
-            let rest = sets.dropFirst().map { String($0.reps) }
-            return ([head] + rest).joined(separator: ", ")
+            let reps = sets.map { Fmt.repsLabel($0, timed: style.timed) }
+            let head = unbreakable("\(Fmt.weightLabel(first.weight, bodyweight: style.bodyweight)) × \(reps[0])")
+            let line = ([head] + reps.dropFirst().map(unbreakable)).joined(separator: ", ")
+            return style.options.perSide ? "\(line) \(style.side)" : line
         }
         return sets
-            .map { unbreakable(Fmt.setLine($0, bodyweight: bodyweight)) }
+            .map { unbreakable(Fmt.setLine($0, style)) }
             .joined(separator: " / ")
     }
 }

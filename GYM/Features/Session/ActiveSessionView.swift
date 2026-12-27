@@ -38,6 +38,7 @@ struct ActiveSessionView: View {
                 NavigationStack(path: $path) {
                     SessionWorkoutView(
                         session: session,
+                        isFrontmost: { path.isEmpty },
                         onOpenExercise: openExercise,
                         onFinish: finish
                     )

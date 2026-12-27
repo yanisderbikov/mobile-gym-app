@@ -1,0 +1,106 @@
+name: App
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', '.idea/**']
+  pull_request:
+    paths-ignore: ['**.md', '.idea/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  # A new commit in a PR cancels the old check; an upload that has started is never interrupted.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test
+
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build_number: ${{ steps.version.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The first two numbers come from MARKETING_VERSION, the third is the run number: the version grows with every merge.
+      - name: Version
+        id: version
+        run: |
+          base=$(sed -nE 's/.*MARKETING_VERSION = ([0-9]+\.[0-9]+).*/\1/p' GYM.xcodeproj/project.pbxproj | sort -u)
+          [[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::MARKETING_VERSION is missing or differs between targets: $base"; exit 1; }
+          echo "version=$base.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "build_number=$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Archive
+        run: Tools/archive_for_store.sh "$RUNNER_TEMP/GYM.xcarchive" "${{ steps.version.outputs.version }}" "${{ steps.version.outputs.build_number }}"
+
+      - name: Keep the archive for the upload
+        if: github.event_name == 'push' && vars.APP_STORE_UPLOAD == 'true'
+        # tar keeps the symlinks and permissions that signatures depend on
+        run: tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/GYM.tgz" GYM.xcarchive
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && vars.APP_STORE_UPLOAD == 'true'
+        with:
+          name: archive
+          path: ${{ runner.temp }}/GYM.tgz
+          retention-days: 1
+
+  upload:
+    needs: [test, build]
+    if: github.event_name == 'push' && vars.APP_STORE_UPLOAD == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive
+          path: ${{ runner.temp }}
+      - name: Sign and upload to App Store Connect
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/GYM.tgz"
+          key="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$PRIVATE_KEY" > "$key")
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/GYM.xcarchive" \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$key" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"
+
+  # Apple takes a while to process a build, so the wait happens on Linux.
+  submit:
+    needs: [build, upload]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo gem install fastlane -v 2.243.0 --no-document
+      - name: Submit for review
+        run: fastlane _2.243.0_ ios submit
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD_NUMBER: ${{ needs.build.outputs.build_number }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          LC_ALL: C.UTF-8
+          FASTLANE_SKIP_UPDATE_CHECK: 1
+          FASTLANE_OPT_OUT_USAGE: 1

@@ -145,6 +145,7 @@ struct HomeNewWorkoutSheet: View {
         Haptics.success()
         dismiss()
         router.selectedTab = .workouts
+        router.draftWorkoutID = workout.id
         router.workoutsPath.append(.workout(workout.id))
     }
 }

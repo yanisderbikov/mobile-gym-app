@@ -54,12 +54,14 @@ struct SessionSummaryView: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Веса и подходы запомнены — в следующий раз упражнения начнутся с них.")
-                .font(.footnote)
-                .foregroundStyle(theme.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+            if !summary.isComplexOnly {
+                Text("Веса и подходы запомнены — в следующий раз упражнения начнутся с них.")
+                    .font(.footnote)
+                    .foregroundStyle(theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -70,11 +72,17 @@ struct SessionSummaryView: View {
         Grid(horizontalSpacing: 12, verticalSpacing: 12) {
             GridRow {
                 tile(value: Fmt.durationWords(summary.duration), caption: "Время")
-                tile(value: "\(summary.doneSets) из \(summary.totalSets)", caption: "Подходы")
+                if summary.isComplexOnly {
+                    tile(value: "\(summary.exercisesDone)", caption: "Комплексы")
+                } else {
+                    tile(value: "\(summary.doneSets) из \(summary.totalSets)", caption: "Подходы")
+                }
             }
-            GridRow {
-                tile(value: "\(summary.totalReps)", caption: "Повторения")
-                tile(value: Fmt.volume(summary.volumeKg), caption: "Поднято")
+            if !summary.isComplexOnly {
+                GridRow {
+                    tile(value: "\(summary.totalReps)", caption: "Повторения")
+                    tile(value: Fmt.volume(summary.volumeKg), caption: "Поднято")
+                }
             }
         }
     }

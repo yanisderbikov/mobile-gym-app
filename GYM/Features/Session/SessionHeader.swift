@@ -72,13 +72,13 @@ struct SessionHeader: View {
 
     private var progressContent: some View {
         VStack(spacing: 8) {
-            Text(SessionText.setsOutOf(session.doneSets, session.totalSets))
+            Text(SessionText.progress(session))
                 .font(.subheadline)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .foregroundStyle(theme.textSecondary)
-                .accessibilityLabel("Выполнено \(SessionText.setsOutOf(session.doneSets, session.totalSets))")
+                .accessibilityLabel("Выполнено \(SessionText.progress(session))")
             SessionProgressBar(fraction: fraction)
         }
     }

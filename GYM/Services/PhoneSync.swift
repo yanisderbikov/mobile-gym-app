@@ -42,7 +42,7 @@ final class PhoneSync {
         let storeID = defaults.string(forKey: "watchStoreID") ?? UUID().uuidString
         defaults.set(storeID, forKey: "watchStoreID")
         var snapshot = WatchSnapshot(
-            revision: revision, storeID: UUID(uuidString: storeID), receipts: store.watchReceipts, active: store.activeSession
+            revision: revision, storeID: UUID(uuidString: storeID), receipts: store.savedReceipts, active: store.activeSession
         )
         snapshot.plans = store.workouts.filter { !$0.entries.isEmpty }.map {
             WatchPlan(id: $0.id, name: $0.name, exercises: $0.entries.map(\.exerciseID), restSeconds: $0.restDuration)
@@ -50,14 +50,16 @@ final class PhoneSync {
         var ids = Set(snapshot.plans.flatMap(\.exercises))
         ids.formUnion(snapshot.active?.exercises.map(\.exerciseID) ?? [])
         snapshot.bodyweight = ids.filter(store.isBodyweight)
+        snapshot.styles = Dictionary(uniqueKeysWithValues: ids.map { ($0, store.style(for: $0)) })
         for id in ids {
             snapshot.names[id] = store.exercise(id).name
             snapshot.targets[id] = store.planSpecs(for: id)
         }
         for session in store.history {
             if ids.isEmpty { break }
-            for exercise in session.exercises where exercise.isStarted && ids.remove(exercise.exerciseID) != nil {
-                snapshot.previous[exercise.exerciseID] = exercise.sets.map { $0.isDone ? $0.spec : nil }
+            for exercise in session.exercises
+            where exercise.isStarted && !exercise.options.isComplex && ids.remove(exercise.exerciseID) != nil {
+                snapshot.remember(exercise)
             }
         }
         link.send(snapshot)
@@ -72,9 +74,9 @@ final class PhoneSync {
         let session = store.activeSession
         let state = session.map { session in
             WorkoutActivity.ContentState(
-                name: session.currentExercise.map { store.exercise($0.exerciseID).name } ?? "Все подходы выполнены",
+                name: session.currentExercise.map { store.exercise($0.exerciseID).name } ?? "Всё выполнено",
                 values: session.currentExercise.flatMap { exercise in
-                    session.currentSet.map { Fmt.setLine($0.spec, bodyweight: store.isBodyweight(exercise.exerciseID)) }
+                    session.currentSet.map { Fmt.setLine($0.spec, store.style(of: exercise)) }
                 },
                 done: session.doneSets, total: session.totalSets,
                 restEnd: store.restEnd(of: session)

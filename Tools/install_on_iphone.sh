@@ -12,7 +12,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-BUNDLE_ID="com.yanisderbikov.GYM"
+BUNDLE_ID="com.derbikov.gym"
 DERIVED="build/DeviceDD"
 APP="$DERIVED/Build/Products/Debug-iphoneos/GYM.app"
 WANTED="${1:-}"
@@ -37,7 +37,7 @@ for d in devices:
         continue
     if conn.get("tunnelState") == "unavailable":
         continue
-    print(d.get("identifier", "") + "\t" + props.get("name", "iPhone"))
+    print("\t".join([d.get("identifier", ""), hw.get("udid", ""), props.get("name", "iPhone")]))
 PY
 )"
 rm -f "$DEVICES_JSON"
@@ -47,19 +47,19 @@ if [ -z "$DEVICE" ]; then
 fi
 if [ "$(printf '%s\n' "$DEVICE" | wc -l)" -gt 1 ]; then
   echo "error: several iPhones are available, say which one:" >&2
-  printf '%s\n' "$DEVICE" | while IFS=$'\t' read -r _ name; do
+  printf '%s\n' "$DEVICE" | while IFS=$'\t' read -r _ _ name; do
     echo "  Tools/install_on_iphone.sh \"$name\"" >&2
   done
   exit 1
 fi
-DEVICE_ID="${DEVICE%%$'\t'*}"
-DEVICE_NAME="${DEVICE#*$'\t'}"
+IFS=$'\t' read -r DEVICE_ID DEVICE_UDID DEVICE_NAME <<<"$DEVICE"
 echo "    $DEVICE_NAME"
 
 echo "==> Building and signing"
 LOG="$(mktemp -t gym-build).log"
+# Built for this very phone: a generic build may be signed with a profile that was made for another one.
 if ! xcodebuild -project GYM.xcodeproj -scheme GYM -configuration Debug \
-    -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" \
+    -destination "id=$DEVICE_UDID" -derivedDataPath "$DERIVED" \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration build >"$LOG" 2>&1; then
   grep -E "error:|BUILD FAILED" "$LOG" | head -20 >&2 || true
   if grep -q "No Accounts" "$LOG"; then

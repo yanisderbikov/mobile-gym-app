@@ -40,6 +40,8 @@ struct NumericField<Field: Hashable>: View {
     @Environment(\.theme) private var theme
     @State private var text = ""
     @State private var isEditing = false
+    /// The value before editing, kept when half a number had to be saved on the way to the background.
+    @State private var valueBeforeEarlyCommit: Double?
 
     var body: some View {
         TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(theme.textTertiary))
@@ -68,7 +70,9 @@ struct NumericField<Field: Hashable>: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
                 // iOS may kill the app in the background: what was typed must be saved by then.
-                if isEditing { commit() }
+                guard isEditing else { return }
+                let before = value
+                if commit() != nil, valueBeforeEarlyCommit == nil { valueBeforeEarlyCommit = before }
             }
             .onDisappear {
                 if isEditing { endEditing() }
@@ -101,6 +105,7 @@ struct NumericField<Field: Hashable>: View {
 
     private func beginEditing() {
         isEditing = true
+        valueBeforeEarlyCommit = nil
         text = ""
     }
 
@@ -108,6 +113,10 @@ struct NumericField<Field: Hashable>: View {
         isEditing = false
         if let clamped = commit() {
             text = (showsPlaceholderForZero && clamped == 0) ? "" : formatted(clamped)
+        } else if let before = valueBeforeEarlyCommit, before != value {
+            // The digits saved in the background were deleted afterwards: an empty field keeps the old value.
+            onCommit(before)
+            text = (showsPlaceholderForZero && before == 0) ? "" : formatted(before)
         } else {
             syncFromValue()
         }

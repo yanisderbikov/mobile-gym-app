@@ -3,7 +3,7 @@ import SwiftUI
 enum ExercisePickerMode: Hashable {
     /// Pick one or more exercises to add. `excluded` ids are already present and cannot be picked.
     case add(excluded: Set<String>)
-    /// Pick exactly one replacement for exercise `from`; analogs are suggested first.
+    /// Pick exactly one replacement for exercise `from`. Only good replacements are listed at first.
     case swap(from: String, excluded: Set<String>)
 }
 
@@ -22,6 +22,8 @@ struct ExercisePickerView: View {
     /// Chosen exercise ids in the order they were tapped (`.add` mode).
     @State private var selection: [String] = []
     @State private var createDraft: ExerciseCreateDraft?
+    /// `.swap` mode: the user asked for the whole catalog instead of the suggestions.
+    @State private var showsAll = false
 
     var body: some View {
         NavigationStack {
@@ -115,25 +117,33 @@ struct ExercisePickerView: View {
                     sections.append(ExercisePickerSection(id: "muscle-\(group.rawValue)", title: group.title, exercises: exercises))
                 }
             }
-        case .swap(let from, _):
-            // Suggestions that can actually be picked come first; the ones already in the workout go last.
-            let matchingAnalogs = visible(store.analogs(for: from), tokens: tokens)
-            let analogs = matchingAnalogs.filter { !blocked.contains($0.id) }
-                + matchingAnalogs.filter { blocked.contains($0.id) }
-            let analogIDs = Set(analogs.map(\.id))
-            let others = ExerciseText.sortedByName(
-                visible(candidates.filter { !analogIDs.contains($0.id) }, tokens: tokens)
-            )
-            if !analogs.isEmpty {
-                sections.append(ExercisePickerSection(id: ExercisePickerSection.analogsID, title: "Аналоги", exercises: analogs))
+        case .swap(let from, let excluded):
+            let suggested = store.replacements(for: from, excluding: excluded)
+            let similar = visible(suggested.similar, tokens: tokens)
+            let sameMuscles = visible(suggested.sameMuscles, tokens: tokens)
+            if !similar.isEmpty {
+                sections.append(ExercisePickerSection(id: "similar", title: "Похожее движение", exercises: similar))
             }
-            if !others.isEmpty {
-                // Analogs are not repeated below, so with them on screen the rest is "other", not "all".
-                let title = analogs.isEmpty ? "Все упражнения" : "Другие упражнения"
-                sections.append(ExercisePickerSection(id: "others", title: title, exercises: others))
+            if !sameMuscles.isEmpty {
+                sections.append(ExercisePickerSection(id: "muscles", title: "На те же мышцы", exercises: sameMuscles))
+            }
+            // The search looks everywhere: whoever types a name knows what they want.
+            if showsAll || !tokens.isEmpty || filter != nil || suggested.all.isEmpty {
+                let shown = Set((similar + sameMuscles).map(\.id))
+                let others = ExerciseText.sortedByName(visible(candidates.filter { !shown.contains($0.id) }, tokens: tokens))
+                if !others.isEmpty {
+                    let title = shown.isEmpty ? "Все упражнения" : "Другие упражнения"
+                    sections.append(ExercisePickerSection(id: "others", title: title, exercises: others))
+                }
             }
         }
         return sections
+    }
+
+    /// The short list of replacements: no filters, nothing else to look through between two sets.
+    private var isShortList: Bool {
+        guard let swapSourceID, case .swap(_, let excluded) = mode else { return false }
+        return !showsAll && tokens.isEmpty && filter == nil && !store.replacements(for: swapSourceID, excluding: excluded).all.isEmpty
     }
 
     /// Muscle groups that have at least one exercise, in the canonical order.
@@ -142,24 +152,19 @@ struct ExercisePickerView: View {
         return MuscleGroup.allCases.filter { present.contains($0) }
     }
 
-    private func swapCaption(sourceID: String, hasAnalogs: Bool) -> String {
-        let question = "Чем заменить «\(store.exercise(sourceID).name)»?"
-        return hasAnalogs ? "\(question) Сначала идут похожие упражнения." : question
+    private func swapCaption(sourceID: String) -> String {
+        "Чем заменить «\(store.exercise(sourceID).name)», если место занято"
     }
 
     /// Makes the main rule of the app visible: the exercise comes back with what was remembered.
     private func rememberedLine(for exercise: ExerciseDef, performed: Set<String>) -> String? {
         guard store.hasPlan(for: exercise.id) else { return nil }
         let specs = store.planSpecs(for: exercise.id)
-        let summary = ExerciseText.planSummary(specs, bodyweight: exercise.isBodyweight)
-        if performed.contains(exercise.id) {
-            return "\(ExerciseText.unbreakable("в прошлый раз:")) \(summary)"
-        }
+        let style = store.style(for: exercise.id)
+        let summary = style.options.isComplex ? "комплекс" : ExerciseText.planSummary(specs, style)
         // Never performed: only worth showing when the plan was set up by hand.
-        if specs != AppStore.defaultPlanSpecs {
-            return "запомнено: \(summary)"
-        }
-        return nil
+        guard performed.contains(exercise.id) || specs != AppStore.defaultPlanSpecs else { return nil }
+        return "запомнено: \(summary)"
     }
 
     // MARK: - List
@@ -170,6 +175,7 @@ struct ExercisePickerView: View {
         let sections = makeSections(candidates: candidates, tokens: tokens)
         let performed = Set(store.performedExerciseIDs())
         let blocked = self.blocked
+        let isShortList = self.isShortList
 
         return List {
             if sections.isEmpty {
@@ -177,15 +183,17 @@ struct ExercisePickerView: View {
                     .gymListRow()
             } else {
                 if tokens.isEmpty, let swapSourceID {
-                    Text(swapCaption(sourceID: swapSourceID, hasAnalogs: sections.first?.id == ExercisePickerSection.analogsID))
+                    Text(swapCaption(sourceID: swapSourceID))
                         .font(.footnote)
                         .foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 4)
                         .gymListRow()
                 }
-                createRow
-                    .gymListRow()
+                if !isShortList {
+                    createRow
+                        .gymListRow()
+                }
                 ForEach(sections) { section in
                     SectionTitle(section.title)
                         .padding(.top, 10)
@@ -195,6 +203,15 @@ struct ExercisePickerView: View {
                             .gymListRow()
                     }
                 }
+                if isShortList {
+                    Button("Показать все упражнения") {
+                        Haptics.light()
+                        withAnimation(.easeInOut(duration: 0.2)) { showsAll = true }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .padding(.top, 10)
+                    .gymListRow()
+                }
             }
         }
         .listStyle(.plain)
@@ -203,7 +220,9 @@ struct ExercisePickerView: View {
         .contentMargins(.bottom, 16, for: .scrollContent)
         .screenBackground()
         .safeAreaInset(edge: .top, spacing: 0) {
-            chipsBar(groups: muscleGroups(in: candidates))
+            if !isShortList {
+                chipsBar(groups: muscleGroups(in: candidates))
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if isAddMode {
@@ -222,6 +241,7 @@ struct ExercisePickerView: View {
     private func row(_ exercise: ExerciseDef, isBlocked: Bool, performed: Set<String>) -> some View {
         ExercisePickerRow(
             exercise: exercise,
+            meta: ExerciseText.meta(exercise, isComplex: store.options(for: exercise.id).isComplex),
             remembered: isBlocked ? nil : rememberedLine(for: exercise, performed: performed),
             isBlocked: isBlocked,
             isSelected: selection.contains(exercise.id),
@@ -345,11 +365,13 @@ struct ExercisePickerView: View {
         createDraft = ExerciseCreateDraft(
             name: ExerciseText.cleanName(query),
             muscle: filter ?? source?.muscle ?? .other,
-            equipment: source?.equipment ?? .other
+            equipment: source?.equipment ?? .other,
+            options: ExerciseOptions()
         )
     }
 
     private func create(_ draft: ExerciseCreateDraft) {
+        let existed = store.allExercises.contains { ExerciseText.isSameName($0.name, draft.name) }
         guard let exercise = store.createCustomExercise(name: draft.name, muscle: draft.muscle, equipment: draft.equipment) else {
             return
         }
@@ -359,6 +381,11 @@ struct ExercisePickerView: View {
             filter = nil
             query = exercise.name
             return
+        }
+        // An exercise that already existed keeps the way it is recorded.
+        if exercise.isCustom, !existed {
+            store.setPerSide(draft.options.perSide, for: exercise.id)
+            store.setComplex(draft.options.isComplex, for: exercise.id)
         }
         Haptics.success()
         switch mode {
@@ -380,8 +407,6 @@ struct ExercisePickerView: View {
 // MARK: - Sections
 
 private struct ExercisePickerSection: Identifiable {
-    static let analogsID = "analogs"
-
     struct Item: Identifiable {
         /// Unique across the list: an exercise may show up both in "Недавние" and in its muscle group.
         let id: String
@@ -403,7 +428,9 @@ private struct ExercisePickerSection: Identifiable {
 
 private struct ExercisePickerRow: View {
     let exercise: ExerciseDef
-    /// "в прошлый раз: 60 кг × 8 · 3 подхода", when there is something remembered.
+    /// "Ноги · Штанга".
+    let meta: String
+    /// "запомнено: 60 кг × 8 · 3 подхода", when there is something remembered.
     let remembered: String?
     let isBlocked: Bool
     let isSelected: Bool
@@ -423,7 +450,7 @@ private struct ExercisePickerRow: View {
                         .minimumScaleFactor(0.85)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(ExerciseText.meta(exercise))
+                    Text(meta)
                         .font(.footnote)
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)

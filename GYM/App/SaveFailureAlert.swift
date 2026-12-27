@@ -11,23 +11,27 @@ extension View {
 private struct SaveFailureAlert: ViewModifier {
     let isOnTop: Bool
     @Environment(AppStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
     @State private var isPresented = false
+    @State private var snoozedUntil = Date.distantPast
+
+    /// Every failed write, a change of what is on top and coming back to the app ask again.
+    private var trigger: String { "\(store.failedSaves) \(isOnTop) \(scenePhase == .active)" }
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: store.saveFailed, initial: true) { _, failed in
-                isPresented = failed && isOnTop
+            .task(id: trigger) {
+                isPresented = false
+                guard store.saveFailed, isOnTop, Date() >= snoozedUntil else { return }
+                // An alert requested while a screen is still sliding in or a sheet is closing gets lost.
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+                isPresented = store.saveFailed
             }
             .alert("Не удалось сохранить данные", isPresented: $isPresented) {
-                Button("Повторить") {
-                    store.retrySaving()
-                    // The alert closes after the tap: show it again if nothing changed.
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(400))
-                        isPresented = store.saveFailed && isOnTop
-                    }
-                }
-                Button("Позже", role: .cancel) {}
+                // Still failing? Then the failed write itself brings the alert back.
+                Button("Повторить") { store.retrySaving() }
+                Button("Позже", role: .cancel) { snoozedUntil = Date().addingTimeInterval(10 * 60) }
             } message: {
                 Text("Похоже, на iPhone закончилось место. Освободи его и не закрывай GYM: данные запишутся при следующем изменении.")
             }

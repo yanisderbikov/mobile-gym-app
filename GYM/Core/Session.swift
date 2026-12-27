@@ -5,11 +5,26 @@ import Foundation
 struct SessionSet: Codable, Identifiable, Hashable {
     var id: UUID
     var weight: Double
+    /// For a set to failure: how many were done, 0 while that is not known.
     var reps: Int
+    var toFailure = false
+    /// The planned number while the set is "до отказа", so switching that off brings it back.
+    var goalReps: Int?
     /// Wall-clock time the set was completed.
     var completedAt: Date?
     /// Monotonic completion index inside the session. `nil` = not done. Drives "undo".
     var doneOrder: Int?
+    /// Position in the remembered plan this set came from. `nil` for sets added during the workout.
+    var planIndex: Int?
+
+    /// Sets of an exercise as they are remembered.
+    static func planned(_ specs: [SetSpec]) -> [SessionSet] {
+        specs.enumerated().map { index, spec in
+            var set = SessionSet(spec)
+            set.planIndex = index
+            return set
+        }
+    }
 
     init(id: UUID = UUID(), weight: Double, reps: Int, completedAt: Date? = nil, doneOrder: Int? = nil) {
         self.id = id
@@ -21,10 +36,28 @@ struct SessionSet: Codable, Identifiable, Hashable {
 
     init(_ spec: SetSpec) {
         self.init(weight: spec.weight, reps: spec.reps)
+        toFailure = spec.toFailure
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        weight = try c.decode(Double.self, forKey: .weight)
+        reps = try c.decode(Int.self, forKey: .reps)
+        toFailure = try c.decodeIfPresent(Bool.self, forKey: .toFailure) ?? false
+        goalReps = try c.decodeIfPresent(Int.self, forKey: .goalReps)
+        completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
+        doneOrder = try c.decodeIfPresent(Int.self, forKey: .doneOrder)
+        planIndex = try c.decodeIfPresent(Int.self, forKey: .planIndex)
     }
 
     var isDone: Bool { doneOrder != nil }
-    var spec: SetSpec { SetSpec(weight: weight, reps: reps) }
+    var spec: SetSpec { SetSpec(weight: weight, reps: reps, toFailure: toFailure) }
+
+    /// Same goal for the reps: such neighbours are edited together.
+    func hasSameReps(as other: SessionSet) -> Bool {
+        reps == other.reps && toFailure == other.toFailure
+    }
 }
 
 struct SessionExercise: Codable, Identifiable, Hashable {
@@ -36,6 +69,33 @@ struct SessionExercise: Codable, Identifiable, Hashable {
     var updatesPlan: Bool
     /// The exercise this one replaced via "swap to analog" (informational).
     var replacedExerciseID: String?
+    /// How the exercise was recorded in this workout. Frozen here, so later changes do not rewrite the history.
+    var options = ExerciseOptions()
+    /// The sets behind a complex: switching back continues with them.
+    var setsBeforeComplex: [SessionSet]?
+
+    /// Card of an exercise as it is offered at the start.
+    static func planned(_ exerciseID: String, _ specs: [SetSpec], _ options: ExerciseOptions) -> SessionExercise {
+        var card = SessionExercise(exerciseID: exerciseID, sets: [])
+        card.setUp(specs, options)
+        return card
+    }
+
+    /// Fills the card with undone sets.
+    mutating func setUp(_ specs: [SetSpec], _ options: ExerciseOptions) {
+        let own = SessionSet.planned(specs.isEmpty ? [.fallback] : specs)
+        self.options = options
+        sets = options.isComplex ? [SessionSet(.complex)] : own
+        setsBeforeComplex = options.isComplex ? own : nil
+    }
+
+    /// Switches a card on which nothing was done yet between sets and a complex. Today's changes are kept.
+    mutating func switchMode(_ specs: [SetSpec], _ options: ExerciseOptions) {
+        let kept = options.isComplex ? sets : setsBeforeComplex
+        setUp(specs, options)
+        guard let kept else { return }
+        if options.isComplex { setsBeforeComplex = kept } else { sets = kept }
+    }
 
     init(id: UUID = UUID(), exerciseID: String, sets: [SessionSet], updatesPlan: Bool = true, replacedExerciseID: String? = nil) {
         self.id = id
@@ -52,6 +112,8 @@ struct SessionExercise: Codable, Identifiable, Hashable {
         sets = try c.decodeIfPresent([SessionSet].self, forKey: .sets) ?? []
         updatesPlan = try c.decodeIfPresent(Bool.self, forKey: .updatesPlan) ?? true
         replacedExerciseID = try c.decodeIfPresent(String.self, forKey: .replacedExerciseID)
+        options = try c.decodeIfPresent(ExerciseOptions.self, forKey: .options) ?? ExerciseOptions()
+        setsBeforeComplex = try c.decodeIfPresent([SessionSet].self, forKey: .setsBeforeComplex)
     }
 
     var doneCount: Int { sets.reduce(0) { $0 + ($1.isDone ? 1 : 0) } }
@@ -219,33 +281,54 @@ extension WorkoutSession {
     ///
     /// - The full list of sets of an exercise becomes its plan. If it was added once more as an extra round,
     ///   the first card counts, not the finisher.
+    /// - A complex has no sets: whatever was remembered before it became one stays.
     /// - An exercise swapped for an analog mid-way (and that analog) only did a part of the sets. Their number says
     ///   nothing, so the old one stays, but the weights and reps that were really lifted are remembered.
     func rememberedSets(plan: (String) -> [SetSpec]) -> [String: [SetSpec]] {
         var result: [String: [SetSpec]] = [:]
-        for (id, cards) in Dictionary(grouping: exercises.filter(\.isStarted), by: \.exerciseID) {
+        for (id, cards) in Dictionary(grouping: exercises.filter { $0.isStarted && !$0.options.isComplex }, by: \.exerciseID) {
             if let full = cards.first(where: \.updatesPlan) {
-                result[id] = full.sets.map(\.spec)
+                result[id] = full.sets.map(\.spec.goal)
             } else {
-                result[id] = Self.merge(done: cards.flatMap(\.doneSets).map(\.spec), into: plan(id))
+                result[id] = Self.merge(done: cards.flatMap(\.doneSets), into: plan(id))
             }
         }
         return result
     }
 
-    /// Writes the performed sets over the beginning of `plan`. The sets that were not reached follow the last
-    /// performed one if they had the same value before, like in the set editors.
-    private static func merge(done: [SetSpec], into plan: [SetSpec]) -> [SetSpec] {
-        guard let last = done.last else { return plan }
-        guard !plan.isEmpty else { return Array(done.prefix(Limits.maxSetsPerExercise)) }
-        guard done.count < plan.count else { return Array(done.prefix(plan.count)) }
-        let replaced = plan[done.count - 1]
-        return done + plan.dropFirst(done.count).map { old in
-            SetSpec(
-                weight: old.weight == replaced.weight ? last.weight : old.weight,
-                reps: old.reps == replaced.reps ? last.reps : old.reps
-            )
+    /// Writes the performed sets into their places in `plan`. The sets after them that were not reached follow
+    /// if they had the same value before, like in the set editors.
+    private static func merge(done: [SessionSet], into plan: [SetSpec]) -> [SetSpec] {
+        // A default plan remembers no number of sets: all that was done counts.
+        let canGrow = plan.isEmpty || plan == SetSpec.defaultPlan
+        var performed: [Int: SetSpec] = [:]
+        for set in done {
+            var index = set.planIndex ?? 0
+            while performed[index] != nil { index += 1 }
+            performed[index] = set.spec.goal
         }
+        var result = plan
+        for index in performed.keys.sorted() {
+            guard let spec = performed[index] else { continue }
+            if plan.indices.contains(index) {
+                result[index] = spec
+            } else if canGrow, result.count < Limits.maxSetsPerExercise {
+                result.append(spec)
+            }
+        }
+        var last: Int?
+        for index in plan.indices {
+            if performed[index] != nil {
+                last = index
+            } else if let last {
+                if plan[index].weight == plan[last].weight { result[index].weight = result[last].weight }
+                if plan[index].reps == plan[last].reps, plan[index].toFailure == plan[last].toFailure {
+                    result[index].reps = result[last].reps
+                    result[index].toFailure = result[last].toFailure
+                }
+            }
+        }
+        return result
     }
 
     func exercise(_ id: UUID) -> SessionExercise? {
@@ -291,23 +374,45 @@ extension WorkoutSession {
         return true
     }
 
-    /// Changes weight and/or reps of a set. When an *undone* set is edited, the following undone sets of
+    /// Changes weight, reps and/or "до отказа" of a set. When an *undone* set is edited, the following undone sets of
     /// the same exercise that had the same old value follow the change (straight sets stay straight).
-    mutating func updateSet(exerciseID: UUID, setID: UUID, weight: Double? = nil, reps: Int? = nil, propagate: Bool = true) {
-        guard let e = exercises.firstIndex(where: { $0.id == exerciseID }),
+    ///
+    /// The reps of a set to failure are what came out of it, so they never follow to other sets.
+    mutating func updateSet(
+        exerciseID: UUID, setID: UUID, weight: Double? = nil, reps: Int? = nil, toFailure: Bool? = nil, propagate: Bool = true
+    ) {
+        guard let e = exercises.firstIndex(where: { $0.id == exerciseID }), !exercises[e].options.isComplex,
               let s = exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
         let old = exercises[e].sets[s]
         let newWeight = weight.map(Limits.clampWeight)
-        let newReps = reps.map(Limits.clampReps)
+        // Number to go on with when "до отказа" is switched off.
+        let usual = exercises[e].sets.last { !$0.toFailure && $0.reps > 0 }?.reps ?? SetSpec.fallback.reps
+
+        func changeReps(_ set: inout SessionSet) {
+            if let toFailure, toFailure != set.toFailure {
+                set.toFailure = toFailure
+                if toFailure {
+                    if !set.isDone { (set.goalReps, set.reps) = (set.reps, 0) }
+                } else {
+                    if set.reps < 1 { set.reps = set.goalReps ?? usual }
+                    set.goalReps = nil
+                }
+            }
+            if let reps {
+                set.reps = set.toFailure ? min(max(reps, 0), Limits.maxReps) : Limits.clampReps(reps)
+            }
+        }
+
         if let newWeight { exercises[e].sets[s].weight = newWeight }
-        if let newReps { exercises[e].sets[s].reps = newReps }
+        changeReps(&exercises[e].sets[s])
         guard propagate, !old.isDone else { return }
+        let isResult = reps != nil && exercises[e].sets[s].toFailure
         for i in exercises[e].sets.indices where i > s && !exercises[e].sets[i].isDone {
             if let newWeight, exercises[e].sets[i].weight == old.weight {
                 exercises[e].sets[i].weight = newWeight
             }
-            if let newReps, exercises[e].sets[i].reps == old.reps {
-                exercises[e].sets[i].reps = newReps
+            if !isResult, exercises[e].sets[i].hasSameReps(as: old) {
+                changeReps(&exercises[e].sets[i])
             }
         }
     }
@@ -316,10 +421,11 @@ extension WorkoutSession {
     @discardableResult
     mutating func addSet(toExercise exerciseID: UUID) -> Bool {
         guard let e = exercises.firstIndex(where: { $0.id == exerciseID }),
+              !exercises[e].options.isComplex,
               exercises[e].sets.count < Limits.maxSetsPerExercise else { return false }
         // The user stays on the exercise he is doing; the reopened exercise becomes current only when nothing was left.
         let currentID = currentExercise?.id
-        let template = exercises[e].sets.last?.spec ?? .fallback
+        let template = exercises[e].sets.last?.spec.goal ?? .fallback
         exercises[e].sets.append(SessionSet(template))
         cursorExerciseID = currentID ?? exercises[e].id
         return true
@@ -341,30 +447,37 @@ extension WorkoutSession {
     /// - Not started: replaced in place with `plannedSets` (a half left by an earlier split keeps its number of sets).
     /// - Partly done: the done sets stay with the original exercise and the remaining ones move to the analog.
     @discardableResult
-    mutating func swapExercise(_ id: UUID, to newExerciseID: String, plannedSets: [SetSpec]) -> Bool {
+    mutating func swapExercise(
+        _ id: UUID, to newExerciseID: String, plannedSets: [SetSpec], options: ExerciseOptions = ExerciseOptions()
+    ) -> Bool {
         guard let e = exercises.firstIndex(where: { $0.id == id }) else { return false }
         let old = exercises[e]
         guard old.exerciseID != newExerciseID else { return false }
         let remaining = old.sets.filter { !$0.isDone }
         guard !remaining.isEmpty else { return false }
         let currentID = currentExercise?.id
+        // Without a plan of its own the new exercise takes over the sets and reps, the weight is still to be entered.
+        let left = old.setsBeforeComplex ?? remaining
+        let inherited = old.options.isComplex && (old.updatesPlan || old.setsBeforeComplex == nil)
+            ? SetSpec.defaultPlan
+            : left.map { SetSpec(weight: 0, reps: $0.reps, toFailure: $0.toFailure).goal }
 
         if !old.isStarted {
             let specs: [SetSpec]
             if plannedSets.isEmpty {
-                specs = old.sets.map { SetSpec(weight: 0, reps: $0.reps) }
+                specs = inherited
             } else if old.updatesPlan {
                 specs = plannedSets
             } else {
                 // A half of an exercise split by an earlier swap stands for "the sets that were left":
                 // their number stays, only the values come from the new exercise.
-                specs = old.sets.indices.map { plannedSets[min($0, plannedSets.count - 1)] }
+                specs = left.indices.map { plannedSets[min($0, plannedSets.count - 1)] }
             }
             // Swapping back to the exercise this one stood in for: it is not a replacement of itself.
             let original = old.replacedExerciseID ?? old.exerciseID
             exercises[e].replacedExerciseID = original == newExerciseID ? nil : original
             exercises[e].exerciseID = newExerciseID
-            exercises[e].sets = specs.map(SessionSet.init)
+            exercises[e].setUp(specs, options)
             cursorExerciseID = currentID
             return true
         }
@@ -372,19 +485,10 @@ extension WorkoutSession {
         // Split: keep what was done under the original exercise.
         exercises[e].sets = old.doneSets
         exercises[e].updatesPlan = false
-        var specs: [SetSpec] = []
-        for i in remaining.indices {
-            if plannedSets.isEmpty {
-                specs.append(SetSpec(weight: 0, reps: remaining[i].reps))
-            } else {
-                specs.append(plannedSets[min(i, plannedSets.count - 1)])
-            }
-        }
-        let replacement = SessionExercise(
-            exerciseID: newExerciseID,
-            sets: specs.map(SessionSet.init),
-            updatesPlan: false,
-            replacedExerciseID: old.exerciseID
+        var replacement = SessionExercise(exerciseID: newExerciseID, sets: [], updatesPlan: false, replacedExerciseID: old.exerciseID)
+        replacement.setUp(
+            plannedSets.isEmpty ? inherited : remaining.indices.map { plannedSets[min($0, plannedSets.count - 1)] },
+            options
         )
         exercises.insert(replacement, at: e + 1)
         cursorExerciseID = currentID == old.id ? replacement.id : currentID
@@ -400,9 +504,8 @@ extension WorkoutSession {
         return true
     }
 
-    mutating func appendExercise(exerciseID: String, sets: [SetSpec]) {
-        let specs = sets.isEmpty ? [SetSpec.fallback] : sets
-        let exercise = SessionExercise(exerciseID: exerciseID, sets: specs.map(SessionSet.init))
+    mutating func appendExercise(exerciseID: String, sets: [SetSpec], options: ExerciseOptions = ExerciseOptions()) {
+        let exercise = SessionExercise.planned(exerciseID, sets, options)
         let currentID = currentExercise?.id
         exercises.append(exercise)
         cursorExerciseID = currentID ?? exercise.id

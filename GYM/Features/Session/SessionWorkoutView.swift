@@ -17,6 +17,8 @@ private enum SessionSheet: Identifiable {
 /// The running workout: the header with the clock, the exercise list and the pinned bottom panel.
 struct SessionWorkoutView: View {
     let session: WorkoutSession
+    /// `false` while the exercise screen is pushed on top.
+    let isFrontmost: () -> Bool
     let onOpenExercise: (UUID) -> Void
     /// Finish and record the progress (the confirmation already happened).
     let onFinish: () -> Void
@@ -33,8 +35,7 @@ struct SessionWorkoutView: View {
     @State private var sheet: SessionSheet?
     @State private var isDiscardAlertPresented = false
     @State private var isForgottenAlertPresented = false
-    /// The user chose to go on with this old workout: do not ask again until the next long break.
-    @State private var continuedAfter: Date?
+    @State private var isFinishDialogPresented = false
     @State private var revealExerciseID: UUID?
     /// "<" and ">" ignore taps until this moment: a second tap on "Готово" must not land on the arrows
     /// that reappear in the same place.
@@ -60,7 +61,13 @@ struct SessionWorkoutView: View {
             )
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SessionPanel(session: session, focus: $focus, isEditing: isEditing, actions: panelActions)
+            SessionPanel(
+                session: session,
+                focus: $focus,
+                isEditing: isEditing,
+                isFinishDialogPresented: $isFinishDialogPresented,
+                actions: panelActions
+            )
         }
         .screenBackground()
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -83,7 +90,7 @@ struct SessionWorkoutView: View {
         }
         .alert("Тренировка не закончена", isPresented: $isForgottenAlertPresented) {
             Button("Сохранить", action: onFinish)
-            Button("Продолжить", role: .cancel) { continuedAfter = session.lastCompletionDate }
+            Button("Продолжить", role: .cancel) { router.continuedAfter = session.lastCompletionDate }
         } message: {
             if let last = session.lastCompletionDate {
                 Text("Последний подход был \(SessionText.moment(last)). Сохранить тренировку с этим временем окончания?")
@@ -93,6 +100,7 @@ struct SessionWorkoutView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await askAboutForgottenWorkout() }
         }
+        .onChange(of: session.lastCompletionDate) { isForgottenAlertPresented = false }
         .onChange(of: focus) { _, newFocus in
             focusChanged(to: newFocus)
         }
@@ -145,16 +153,22 @@ struct SessionWorkoutView: View {
     // MARK: - Inline editing of weight and reps
 
     private func beginEditing() {
+        // What is missing in a set to failure is the number that came out, the weight is known.
+        var first = SessionPanelField.weight
+        if let set = session.currentSet, let exercise = session.currentExercise, set.toFailure,
+           set.weight > 0 || store.isBodyweight(exercise.exerciseID) {
+            first = .reps
+        }
         focusArrived = false
         withAnimation(SessionMotion.quick) {
             isEditing = true
         }
-        focus = .weight
+        focus = first
         Task { @MainActor in
             // Belt and braces: ask once more if the keyboard did not come up.
             try? await Task.sleep(for: .milliseconds(250))
             if isEditing, !focusArrived, focus == nil {
-                focus = .weight
+                focus = first
             }
         }
     }
@@ -250,8 +264,10 @@ struct SessionWorkoutView: View {
     private func askAboutForgottenWorkout() async {
         // An alert requested while the screen is still sliding in gets lost.
         try? await Task.sleep(for: .milliseconds(700))
-        guard !Task.isCancelled, sheet == nil, !isDiscardAlertPresented, store.activeSession?.id == session.id,
-              session.isForgotten(at: Date()), continuedAfter != session.lastCompletionDate else { return }
+        // The store, not `session`: a set may have arrived meanwhile, from a quick tap or from the watch.
+        guard !Task.isCancelled, isFrontmost(), sheet == nil, !isDiscardAlertPresented, !isFinishDialogPresented,
+              let current = store.activeSession, current.isForgotten(at: Date()),
+              router.continuedAfter != current.lastCompletionDate else { return }
         isForgottenAlertPresented = true
     }
 

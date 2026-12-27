@@ -28,6 +28,11 @@ final class AppRouter {
     /// Presents the active workout screen full screen. The session itself lives in `AppStore.activeSession`,
     /// so the screen can be collapsed and reopened without losing anything.
     var isSessionPresented = false
+    /// Time of the last set of a forgotten workout the user chose to go on with: do not ask about it again.
+    var continuedAfter: Date?
+
+    /// The workout that is being put together right now: its screen ends with "Готово".
+    var draftWorkoutID: UUID?
 
     func openSession() {
         isSessionPresented = true

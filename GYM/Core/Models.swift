@@ -101,6 +101,15 @@ enum MuscleGroup: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// What "each side" means for exercises done with one leg or arm at a time.
+    var side: String {
+        switch self {
+        case .legs, .glutes: return "на каждую ногу"
+        case .chest, .back, .shoulders, .biceps, .triceps: return "на каждую руку"
+        case .core, .other: return "на каждую сторону"
+        }
+    }
+
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = MuscleGroup(rawValue: raw) ?? .other
@@ -199,9 +208,61 @@ struct ExerciseDef: Codable, Identifiable, Hashable {
 /// Plain value of one set: weight in kg and repetitions.
 struct SetSpec: Codable, Hashable {
     var weight: Double
+    /// For a set to failure: how many were really done, 0 while that is not known.
     var reps: Int
+    /// "До отказа": as many repetitions as possible.
+    var toFailure: Bool
+
+    init(weight: Double, reps: Int, toFailure: Bool = false) {
+        self.weight = weight
+        self.reps = reps
+        self.toFailure = toFailure
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        weight = try c.decode(Double.self, forKey: .weight)
+        reps = try c.decode(Int.self, forKey: .reps)
+        toFailure = try c.decodeIfPresent(Bool.self, forKey: .toFailure) ?? false
+    }
+
+    /// The set as a goal for next time: what comes out of a set to failure is open again.
+    var goal: SetSpec { toFailure ? SetSpec(weight: weight, reps: 0, toFailure: true) : self }
 
     static let fallback = SetSpec(weight: 0, reps: 10)
+    /// Offered for an exercise nobody has done yet. It remembers nothing, not even the number of sets.
+    static let defaultPlan = [SetSpec](repeating: fallback, count: 3)
+    /// The only "set" of an exercise recorded as a whole (see `ExerciseOptions.isComplex`).
+    static let complex = SetSpec(weight: 0, reps: 0)
+}
+
+/// How an exercise is recorded. Remembered per exercise, like its sets.
+struct ExerciseOptions: Codable, Hashable {
+    /// The reps are meant for each leg, arm or side, not for both together.
+    var perSide: Bool
+    /// "Комплекс": no weights and no sets, only the fact that it was done (an abs video, stretching).
+    var isComplex: Bool
+
+    init(perSide: Bool = false, isComplex: Bool = false) {
+        self.perSide = perSide
+        self.isComplex = isComplex
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        perSide = try c.decodeIfPresent(Bool.self, forKey: .perSide) ?? false
+        isComplex = try c.decodeIfPresent(Bool.self, forKey: .isComplex) ?? false
+    }
+}
+
+/// Everything needed to put the sets of an exercise into words (see `Fmt`).
+struct ExerciseStyle: Codable, Hashable {
+    var bodyweight = false
+    /// The reps are seconds.
+    var timed = false
+    var options = ExerciseOptions()
+    /// "на каждую ногу".
+    var side = MuscleGroup.other.side
 }
 
 /// One planned set of an exercise. The plan of an exercise is global: it is remembered
@@ -209,19 +270,36 @@ struct SetSpec: Codable, Hashable {
 struct PlanSet: Codable, Identifiable, Hashable {
     var id: UUID
     var weight: Double
+    /// Stays while the set is "до отказа", so switching that off brings the number back.
     var reps: Int
+    var toFailure: Bool
 
-    init(id: UUID = UUID(), weight: Double, reps: Int) {
+    init(id: UUID = UUID(), weight: Double, reps: Int, toFailure: Bool = false) {
         self.id = id
         self.weight = weight
         self.reps = reps
+        self.toFailure = toFailure
     }
 
     init(_ spec: SetSpec) {
-        self.init(weight: spec.weight, reps: spec.reps)
+        self.init(weight: spec.weight, reps: spec.reps, toFailure: spec.toFailure)
     }
 
-    var spec: SetSpec { SetSpec(weight: weight, reps: reps) }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        weight = try c.decode(Double.self, forKey: .weight)
+        reps = try c.decode(Int.self, forKey: .reps)
+        toFailure = try c.decodeIfPresent(Bool.self, forKey: .toFailure) ?? false
+    }
+
+    var spec: SetSpec { SetSpec(weight: weight, reps: reps, toFailure: toFailure).goal }
+
+    mutating func setToFailure(_ on: Bool) {
+        toFailure = on
+        // Remembered from a workout "до отказа": there was no number to come back to.
+        if !on, reps < 1 { reps = SetSpec.fallback.reps }
+    }
 }
 
 // MARK: - Workout templates
