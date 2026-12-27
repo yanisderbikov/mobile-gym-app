@@ -3,9 +3,9 @@ name: App
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', '.idea/**']
+    paths-ignore: ['**.md', '.idea/**', 'docs/**']
   pull_request:
-    paths-ignore: ['**.md', '.idea/**']
+    paths-ignore: ['**.md', '.idea/**', 'docs/**']
 
 permissions:
   contents: read
