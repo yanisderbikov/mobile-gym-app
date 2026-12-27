@@ -92,7 +92,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - run: sudo gem install fastlane -v 2.243.0 --no-document
+      # fastlane needs a newer Ruby than the runner has
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - run: gem install fastlane -v 2.243.0 --no-document
       - name: Submit for review
         run: fastlane _2.243.0_ ios submit
         env:
